@@ -188,7 +188,7 @@ data class AppSettings(
     val masterEnabled: Boolean = false,
     val hasSeenWelcome: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val accentTheme: AccentTheme = AccentTheme.EMERALD,
+    val accentTheme: AccentTheme = AccentTheme.BLURPLE,
     val enabledChannels: Set<String> = setOf(
         "com.whatsapp",
         "com.whatsapp.w4b",
