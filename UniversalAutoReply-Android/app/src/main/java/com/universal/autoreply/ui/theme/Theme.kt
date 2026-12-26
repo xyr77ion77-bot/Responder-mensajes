@@ -12,7 +12,7 @@ private val LightColors = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFCCFBF1),
     secondary = Color(0xFF2563EB),
-    surface = Color(0xFFF8FAFC),
+    surface = Color(0xFFFFFFFF),
     background = Color(0xFFF1F5F9)
 )
 
@@ -21,8 +21,8 @@ private val DarkColors = darkColorScheme(
     onPrimary = Color(0xFF042F2E),
     primaryContainer = Color(0xFF115E59),
     secondary = Color(0xFF60A5FA),
-    surface = Color(0xFF0F172A),
-    background = Color(0xFF020617)
+    surface = Color(0xFF16181D),
+    background = Color(0xFF0D0E11)
 )
 
 @Composable

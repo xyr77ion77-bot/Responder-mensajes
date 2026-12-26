@@ -4,11 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.universal.autoreply.adapters.ai.AIProviderFactory
+import com.universal.autoreply.adapters.channel.android.ActiveStatusNotification
 import com.universal.autoreply.core.model.AIConfig
 import com.universal.autoreply.core.model.AIResult
 import com.universal.autoreply.core.model.AppSettings
+import com.universal.autoreply.core.model.ContactInfo
 import com.universal.autoreply.core.model.LogEntry
 import com.universal.autoreply.core.model.ReplyRule
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,16 +24,37 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     val logs: StateFlow<List<LogEntry>> = container.logger.logsFlow
 
+    private val _phoneContacts = MutableStateFlow<List<ContactInfo>>(emptyList())
+    val phoneContacts: StateFlow<List<ContactInfo>> = _phoneContacts.asStateFlow()
+
     private val _testStatus = MutableStateFlow<String?>(null)
     val testStatus: StateFlow<String?> = _testStatus.asStateFlow()
 
     private val _isTestingAI = MutableStateFlow(false)
     val isTestingAI: StateFlow<Boolean> = _isTestingAI.asStateFlow()
 
+    init {
+        refreshContacts()
+        viewModelScope.launch {
+            container.settingsChangedFlow.collect { updated ->
+                _settings.value = updated
+            }
+        }
+    }
+
+    fun hasContactsPermission(): Boolean = container.contacts.hasPermission()
+
+    fun refreshContacts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _phoneContacts.value = container.contacts.getAllContacts()
+        }
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(_settings.value)
         _settings.value = updated
         container.storage.saveSettings(updated)
+        ActiveStatusNotification.sync(container.appContext, updated)
     }
 
     fun toggleChannel(packageName: String) {
@@ -47,6 +71,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val next = current.rules.toMutableList()
             if (index >= 0) next[index] = rule else next.add(0, rule)
             current.copy(rules = next)
+        }
+    }
+
+    fun moveRule(ruleId: String, direction: Int) {
+        updateSettings { current ->
+            val list = current.rules.toMutableList()
+            val idx = list.indexOfFirst { it.id == ruleId }
+            val target = idx + direction
+            if (idx !in list.indices || target !in list.indices) return@updateSettings current
+            val item = list.removeAt(idx)
+            list.add(target, item)
+            current.copy(rules = list)
         }
     }
 
@@ -82,14 +118,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clearLogs() = container.logger.clear()
 
-    fun exportConfigJson(includeApiKey: Boolean = false): String {
-        return container.storage.exportToJson(_settings.value, includeApiKey)
-    }
+    fun exportConfigJson(includeApiKey: Boolean = false): String =
+        container.storage.exportToJson(_settings.value, includeApiKey)
 
     fun importConfigJson(json: String): Boolean {
         return runCatching {
             val imported = container.storage.importFromJson(json)
             _settings.value = imported
+            ActiveStatusNotification.sync(container.appContext, imported)
             true
         }.getOrDefault(false)
     }

@@ -27,11 +27,40 @@ data class ChatTurn(
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
+data class ContactInfo(
+    val id: String,
+    val displayName: String,
+    val phoneNumber: String = ""
+)
+
+enum class AudienceMode(val label: String, val description: String) {
+    EVERYONE("Todos", "Aplica a cualquier persona"),
+    MY_CONTACTS("Mis contactos", "Solo contactos guardados en el teléfono"),
+    MY_CONTACTS_EXCEPT("Mis contactos excepto...", "Guardados, excluyendo los que elijas"),
+    NOBODY("Nadie", "No aplica a nadie")
+}
+
+enum class CooldownMode(val label: String, val description: String) {
+    EVERYONE("Todos", "Aplica cooldown a todos los chats"),
+    MY_CONTACTS("Mis contactos", "Solo a contactos guardados"),
+    MY_CONTACTS_EXCEPT("Mis contactos excepto...", "Guardados, excluyendo excepciones"),
+    SELECTED_ONLY("Solo seleccionados", "Aplica únicamente a los contactos elegidos"),
+    NOBODY("Nadie", "Sin tiempo de espera entre respuestas")
+}
+
 enum class MatchType(val label: String) {
     EXACT("Exacta"),
     KEYWORD("Palabra clave"),
+    STARTS_WITH("Empieza con"),
+    CONTAINS_ALL("Contiene todas"),
     REGEX("Regex"),
     DEFAULT("Por defecto")
+}
+
+enum class ChatScope(val label: String) {
+    ALL("Todos"),
+    DIRECT_ONLY("Solo directos"),
+    GROUPS_ONLY("Solo grupos")
 }
 
 data class ReplyRule(
@@ -41,23 +70,55 @@ data class ReplyRule(
     val pattern: String = "",
     val replyText: String = "",
     val useAI: Boolean = false,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val caseSensitive: Boolean = false,
+    val chatScope: ChatScope = ChatScope.ALL,
+    val targetChannel: String? = null, // null = cualquier canal
+    val delaySeconds: Int = 0,
+    val overrideCooldownSeconds: Int? = null
 )
+
+enum class AIResponseStyle(
+    val title: String,
+    val subtitle: String,
+    val directive: String
+) {
+    DEFAULT(
+        title = "Por defecto",
+        subtitle = "Equilibrio profesional y amabilidad.",
+        directive = "Mantén un equilibrio natural entre profesionalismo y amabilidad."
+    ),
+    CONCISE(
+        title = "Conciso",
+        subtitle = "Corto, directo y al grano.",
+        directive = "Responde de forma corta, directa y al grano (idealmente 1 a 2 frases)."
+    ),
+    SOCRATIC(
+        title = "Socrático",
+        subtitle = "Guía con preguntas de sondeo.",
+        directive = "Responde guiando brevemente con una pregunta clara de sondeo cuando falte contexto."
+    ),
+    FORMAL(
+        title = "Formal",
+        subtitle = "Utiliza un tono académico/profesional.",
+        directive = "Utiliza un tono formal, respetuoso y profesional en todo momento."
+    )
+}
 
 enum class AIProviderPreset(
     val displayName: String,
     val defaultBaseUrl: String,
     val defaultModel: String
 ) {
+    GEMINI(
+        displayName = "Google Gemini",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        defaultModel = "gemini-3.5-flash-lite"
+    ),
     OPENAI(
         displayName = "OpenAI",
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "gpt-4o-mini"
-    ),
-    GEMINI(
-        displayName = "Google Gemini",
-        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        defaultModel = "gemini-2.0-flash"
     ),
     ANTHROPIC(
         displayName = "Anthropic",
@@ -65,7 +126,7 @@ enum class AIProviderPreset(
         defaultModel = "claude-3-5-haiku-latest"
     ),
     CUSTOM(
-        displayName = "Personalizado (OpenAI-compat)",
+        displayName = "Personalizado",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         defaultModel = "llama-3.1-8b-instant"
     )
@@ -77,26 +138,44 @@ data class AIConfig(
     val baseUrl: String = AIProviderPreset.GEMINI.defaultBaseUrl,
     val apiKey: String = "",
     val model: String = AIProviderPreset.GEMINI.defaultModel,
-    val systemPrompt: String = "Eres un asistente breve, educado y natural. Responde en el mismo idioma del usuario en máximo 2 frases.",
+    // Personalización estructurada del System Prompt
+    val userContext: String = "",
+    val responseStyle: AIResponseStyle = AIResponseStyle.DEFAULT,
+    val customInstructions: String = "",
+    val enableConversationContext: Boolean = true,
     val temperature: Double = 0.6,
-    val maxTokens: Int = 160,
+    val maxTokens: Int = 180,
     val timeoutSeconds: Int = 8,
     val historySize: Int = 4,
     val fallbackReply: String = "Gracias por tu mensaje. Te responderé en cuanto esté disponible.",
     val replyWithFallbackOnError: Boolean = true
-)
+) {
+    /**
+     * Construye el System Prompt final combinando contexto del usuario,
+     * estilo de respuesta seleccionado e instrucciones personalizadas.
+     */
+    fun buildEffectiveSystemPrompt(): String {
+        val parts = mutableListOf<String>()
+        if (userContext.isNotBlank()) {
+            parts.add("Contexto sobre el usuario que representas:
+${userContext.trim()}")
+        }
+        parts.add("Estilo de respuesta (${responseStyle.title}): ${responseStyle.directive}")
+        if (customInstructions.isNotBlank()) {
+            parts.add("Instrucciones personalizadas y voz:
+${customInstructions.trim()}")
+        }
+        parts.add("Responde siempre en el mismo idioma del mensaje recibido y sin inventar datos que no se hayan indicado.")
+        return parts.joinToString("
 
-enum class FilterMode(val label: String) {
-    ALL("Todos"),
-    WHITELIST("Solo lista blanca"),
-    BLACKLIST("Excepto lista negra")
+")
+    }
 }
 
 data class ScheduleConfig(
     val enabled: Boolean = false,
     val startHour: Int = 9,
     val endHour: Int = 20,
-    /** Días permitidos en formato java.util.Calendar (1=Dom .. 7=Sáb) */
     val activeDays: Set<Int> = setOf(2, 3, 4, 5, 6)
 )
 
@@ -109,9 +188,14 @@ data class AppSettings(
         "com.instagram.android"
     ),
     val ignoreGroups: Boolean = true,
+    // Audiencia estilo WhatsApp
+    val audienceMode: AudienceMode = AudienceMode.EVERYONE,
+    val excludedContacts: Set<String> = emptySet(),
+    // Cooldown global y por contactos específicos
     val cooldownSeconds: Int = 60,
-    val filterMode: FilterMode = FilterMode.ALL,
-    val contactFilterList: Set<String> = emptySet(),
+    val cooldownMode: CooldownMode = CooldownMode.EVERYONE,
+    val cooldownContacts: Set<String> = emptySet(),
+    val perContactCooldownSeconds: Map<String, Int> = emptyMap(),
     val schedule: ScheduleConfig = ScheduleConfig(),
     val rules: List<ReplyRule> = defaultRules(),
     val aiConfig: AIConfig = AIConfig()
@@ -121,13 +205,13 @@ data class AppSettings(
             ReplyRule(
                 name = "Saludo rápido",
                 matchType = MatchType.KEYWORD,
-                pattern = "hola,buenas",
-                replyText = "¡Hola! Gracias por escribir. En breve te atiendo.",
+                pattern = "hola,buenas,hey",
+                replyText = "¡Hola {nombre}! Gracias por escribir. En breve te atiendo.",
                 useAI = false,
                 enabled = true
             ),
             ReplyRule(
-                name = "Respuesta por defecto",
+                name = "Respuesta por defecto (IA)",
                 matchType = MatchType.DEFAULT,
                 pattern = "",
                 replyText = "Recibí tu mensaje. Te respondo lo antes posible.",

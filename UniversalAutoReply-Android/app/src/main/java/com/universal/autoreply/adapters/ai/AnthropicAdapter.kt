@@ -10,9 +10,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Adaptador ligero REST para Anthropic Messages API.
- */
 class AnthropicAdapter : AIProviderAdapter {
 
     override suspend fun generateReply(
@@ -21,25 +18,20 @@ class AnthropicAdapter : AIProviderAdapter {
         incoming: IncomingMessage
     ): AIResult = withContext(Dispatchers.IO) {
         val endpoint = config.baseUrl.trimEnd('/') + "/messages"
+        val systemPrompt = config.buildEffectiveSystemPrompt()
 
         val messages = JSONArray().apply {
             history.forEach { turn ->
                 put(JSONObject().put("role", turn.role).put("content", turn.content))
             }
-            put(
-                JSONObject()
-                    .put("role", "user")
-                    .put("content", "${incoming.senderName}: ${incoming.text}")
-            )
+            put(JSONObject().put("role", "user").put("content", "${incoming.senderName}: ${incoming.text}"))
         }
 
         val payload = JSONObject().apply {
             put("model", config.model)
             put("max_tokens", config.maxTokens)
             put("temperature", config.temperature)
-            if (config.systemPrompt.isNotBlank()) {
-                put("system", config.systemPrompt)
-            }
+            if (systemPrompt.isNotBlank()) put("system", systemPrompt)
             put("messages", messages)
         }
 

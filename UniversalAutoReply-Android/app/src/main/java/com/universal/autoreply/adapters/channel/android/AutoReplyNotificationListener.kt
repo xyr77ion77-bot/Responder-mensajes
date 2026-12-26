@@ -15,20 +15,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/**
- * Adaptador de canal para Android basado en NotificationListenerService + RemoteInput.
- * Funciona con WhatsApp, WhatsApp Business, Telegram, Instagram, Messenger, Signal, etc.
- */
 class AutoReplyNotificationListener : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        val app = application as? AutoReplyApplication ?: return
+        ActiveStatusNotification.sync(this, app.container.storage.loadSettings())
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
 
-        // Ignorar propias notificaciones y resúmenes de grupo
         if (pkg == packageName) return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
@@ -57,7 +58,6 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
         val channelAdapter = object : MessageChannelAdapter {
             override val channelId: String = pkg
-
             override suspend fun sendReply(incoming: IncomingMessage, replyText: String): Boolean {
                 return sendRemoteInputReply(replyAction, replyText)
             }
@@ -71,10 +71,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
 
     private fun findReplyAction(notification: Notification): Notification.Action? {
         val actions = notification.actions ?: return null
-        return actions.firstOrNull { action ->
-            val remoteInputs = action.remoteInputs
-            remoteInputs != null && remoteInputs.isNotEmpty()
-        }
+        return actions.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
     }
 
     private fun sendRemoteInputReply(action: Notification.Action, replyText: String): Boolean {

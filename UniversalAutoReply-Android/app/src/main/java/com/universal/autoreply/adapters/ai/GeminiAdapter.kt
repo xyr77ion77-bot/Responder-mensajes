@@ -10,9 +10,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Adaptador nativo REST para Google Gemini (sin dependencias pesadas).
- */
 class GeminiAdapter : AIProviderAdapter {
 
     override suspend fun generateReply(
@@ -22,34 +19,29 @@ class GeminiAdapter : AIProviderAdapter {
     ): AIResult = withContext(Dispatchers.IO) {
         val base = config.baseUrl.trimEnd('/')
         val endpoint = "$base/models/${config.model}:generateContent?key=${config.apiKey.trim()}"
+        val systemPrompt = config.buildEffectiveSystemPrompt()
 
         val contents = JSONArray().apply {
             history.forEach { turn ->
-                val geminiRole = if (turn.role == "assistant") "model" else "user"
+                val role = if (turn.role == "assistant") "model" else "user"
                 put(
                     JSONObject()
-                        .put("role", geminiRole)
+                        .put("role", role)
                         .put("parts", JSONArray().put(JSONObject().put("text", turn.content)))
                 )
             }
             put(
                 JSONObject()
                     .put("role", "user")
-                    .put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", "${incoming.senderName}: ${incoming.text}"))
-                    )
+                    .put("parts", JSONArray().put(JSONObject().put("text", "${incoming.senderName}: ${incoming.text}")))
             )
         }
 
         val payload = JSONObject().apply {
-            if (config.systemPrompt.isNotBlank()) {
+            if (systemPrompt.isNotBlank()) {
                 put(
                     "systemInstruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", config.systemPrompt))
-                    )
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
                 )
             }
             put("contents", contents)

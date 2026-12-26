@@ -10,9 +10,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Adaptador compatible con OpenAI, Groq, OpenRouter, DeepSeek, Ollama y servidores compatibles.
- */
 class OpenAICompatibleAdapter : AIProviderAdapter {
 
     override suspend fun generateReply(
@@ -21,19 +18,16 @@ class OpenAICompatibleAdapter : AIProviderAdapter {
         incoming: IncomingMessage
     ): AIResult = withContext(Dispatchers.IO) {
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+        val systemPrompt = config.buildEffectiveSystemPrompt()
 
         val messagesArray = JSONArray().apply {
-            if (config.systemPrompt.isNotBlank()) {
-                put(JSONObject().put("role", "system").put("content", config.systemPrompt))
+            if (systemPrompt.isNotBlank()) {
+                put(JSONObject().put("role", "system").put("content", systemPrompt))
             }
             history.forEach { turn ->
                 put(JSONObject().put("role", turn.role).put("content", turn.content))
             }
-            put(
-                JSONObject()
-                    .put("role", "user")
-                    .put("content", "${incoming.senderName}: ${incoming.text}")
-            )
+            put(JSONObject().put("role", "user").put("content", "${incoming.senderName}: ${incoming.text}"))
         }
 
         val payload = JSONObject().apply {
@@ -43,29 +37,15 @@ class OpenAICompatibleAdapter : AIProviderAdapter {
             put("max_tokens", config.maxTokens)
         }
 
-        executeRequest(endpoint, payload.toString(), config)
-    }
-
-    override suspend fun testConnection(config: AIConfig): AIResult {
-        val dummy = IncomingMessage(
-            channelId = "test",
-            conversationId = "test",
-            senderName = "Prueba",
-            text = "Responde únicamente con: Conexión exitosa."
-        )
-        return generateReply(config, emptyList(), dummy)
-    }
-
-    private fun executeRequest(endpoint: String, body: String, config: AIConfig): AIResult {
-        return runCatching {
+        runCatching {
             val response = HttpHelper.postJson(
                 urlString = endpoint,
-                jsonBody = body,
+                jsonBody = payload.toString(),
                 headers = mapOf("Authorization" to "Bearer ${config.apiKey.trim()}"),
                 timeoutSeconds = config.timeoutSeconds
             )
             if (response.code !in 200..299) {
-                return AIResult.Error("HTTP ${response.code}: ${response.body.take(180)}")
+                return@withContext AIResult.Error("HTTP ${response.code}: ${response.body.take(180)}")
             }
             val root = JSONObject(response.body)
             val content = root
@@ -78,5 +58,15 @@ class OpenAICompatibleAdapter : AIProviderAdapter {
         }.getOrElse { ex ->
             AIResult.Error(ex.message ?: "Error de red desconocido")
         }
+    }
+
+    override suspend fun testConnection(config: AIConfig): AIResult {
+        val dummy = IncomingMessage(
+            channelId = "test",
+            conversationId = "test",
+            senderName = "Prueba",
+            text = "Responde únicamente con: Conexión exitosa."
+        )
+        return generateReply(config, emptyList(), dummy)
     }
 }

@@ -1,13 +1,20 @@
 package com.universal.autoreply.ui
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +32,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ListAlt
@@ -33,6 +44,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -43,6 +55,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -64,13 +77,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.universal.autoreply.AutoReplyApplication
 import com.universal.autoreply.adapters.channel.android.AutoReplyNotificationListener
 import com.universal.autoreply.core.model.AIProviderPreset
+import com.universal.autoreply.core.model.AIResponseStyle
 import com.universal.autoreply.core.model.AppSettings
-import com.universal.autoreply.core.model.FilterMode
+import com.universal.autoreply.core.model.AudienceMode
+import com.universal.autoreply.core.model.ChatScope
+import com.universal.autoreply.core.model.ContactInfo
+import com.universal.autoreply.core.model.CooldownMode
 import com.universal.autoreply.core.model.LogEntry
 import com.universal.autoreply.core.model.LogLevel
 import com.universal.autoreply.core.model.MatchType
@@ -107,6 +126,7 @@ private fun AutoReplyAppScreen(vm: MainViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val settings by vm.settings.collectAsState()
     val logs by vm.logs.collectAsState()
+    val phoneContacts by vm.phoneContacts.collectAsState()
     val testStatus by vm.testStatus.collectAsState()
     val isTesting by vm.isTestingAI.collectAsState()
 
@@ -146,7 +166,7 @@ private fun AutoReplyAppScreen(vm: MainViewModel) {
                 .padding(padding)
         ) {
             when (selectedTab) {
-                0 -> HomeScreen(settings, vm)
+                0 -> HomeScreen(settings, phoneContacts, vm)
                 1 -> RulesScreen(settings, vm)
                 2 -> AISettingsScreen(settings, testStatus, isTesting, vm)
                 3 -> LogsScreen(logs, vm)
@@ -156,12 +176,37 @@ private fun AutoReplyAppScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
+private fun HomeScreen(
+    settings: AppSettings,
+    phoneContacts: List<ContactInfo>,
+    vm: MainViewModel
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val hasPermission = isNotificationListenerEnabled(context)
+    val hasListenerPermission = isNotificationListenerEnabled(context)
+    var hasContactsPerm by remember { mutableStateOf(vm.hasContactsPermission()) }
+    var hasNotifPerm by remember { mutableStateOf(hasPostNotificationsPermission(context)) }
     var customPkg by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    // Selectores de contactos
+    var showAudiencePicker by remember { mutableStateOf(false) }
+    var showCooldownPicker by remember { mutableStateOf(false) }
+    var showPerContactDialog by remember { mutableStateOf(false) }
+
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPerm = granted
+        if (granted) vm.refreshContacts()
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted
+        if (granted) vm.updateSettings { it }
+    }
 
     Column(
         modifier = Modifier
@@ -176,22 +221,41 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
             fontWeight = FontWeight.Bold
         )
 
-        if (!hasPermission) {
+        if (!hasListenerPermission) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Permiso requerido",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Permiso de lectura requerido", fontWeight = FontWeight.SemiBold)
                     Text("Activa el acceso a notificaciones para detectar y responder mensajes.")
                     Button(onClick = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }) {
                         Text("Abrir ajustes")
+                    }
+                }
+            }
+        }
+
+        if (!hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Notificación de estado activo", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Permite mostrar si la app está en ejecución.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Button(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                        Text("Permitir")
                     }
                 }
             }
@@ -208,17 +272,155 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Autorespondedor activo", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (settings.masterEnabled) "Escuchando canales habilitados" else "En pausa",
+                        if (settings.masterEnabled) "En ejecución (notificación activa)" else "En pausa",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
                 Switch(
                     checked = settings.masterEnabled,
-                    onCheckedChange = { enabled -> vm.updateSettings { it.copy(masterEnabled = enabled) } }
+                    onCheckedChange = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        vm.updateSettings { it.copy(masterEnabled = enabled) }
+                    }
                 )
             }
         }
 
+        // Audiencia estilo WhatsApp
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("¿A quién responder?", style = MaterialTheme.typography.titleMedium)
+                    if (!hasContactsPerm) {
+                        TextButton(onClick = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }) {
+                            Icon(Icons.Default.Contacts, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                            Text("Conectar agenda")
+                        }
+                    }
+                }
+
+                AudienceMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if ((mode == AudienceMode.MY_CONTACTS || mode == AudienceMode.MY_CONTACTS_EXCEPT) && !hasContactsPerm) {
+                                    contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                }
+                                vm.updateSettings { it.copy(audienceMode = mode) }
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.audienceMode == mode,
+                            onClick = {
+                                if ((mode == AudienceMode.MY_CONTACTS || mode == AudienceMode.MY_CONTACTS_EXCEPT) && !hasContactsPerm) {
+                                    contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                }
+                                vm.updateSettings { it.copy(audienceMode = mode) }
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(mode.label, fontWeight = FontWeight.Medium)
+                            Text(mode.description, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                if (settings.audienceMode == AudienceMode.MY_CONTACTS_EXCEPT) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (!hasContactsPerm) contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            else {
+                                vm.refreshContacts()
+                                showAudiencePicker = true
+                            }
+                        }
+                    ) {
+                        Text("Elegir excluidos (${settings.excludedContacts.size})")
+                    }
+                }
+            }
+        }
+
+        // Cooldown estilo WhatsApp + por contacto específico
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Cooldown (espera entre respuestas)", style = MaterialTheme.typography.titleMedium)
+
+                OutlinedTextField(
+                    value = settings.cooldownSeconds.toString(),
+                    onValueChange = { raw ->
+                        val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 0
+                        vm.updateSettings { it.copy(cooldownSeconds = parsed) }
+                    },
+                    label = { Text("Tiempo global (segundos)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                CooldownMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                vm.updateSettings { it.copy(cooldownMode = mode) }
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.cooldownMode == mode,
+                            onClick = { vm.updateSettings { it.copy(cooldownMode = mode) } }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(mode.label, fontWeight = FontWeight.Medium)
+                            Text(mode.description, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                if (settings.cooldownMode == CooldownMode.MY_CONTACTS_EXCEPT ||
+                    settings.cooldownMode == CooldownMode.SELECTED_ONLY
+                ) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (!hasContactsPerm) contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            else {
+                                vm.refreshContacts()
+                                showCooldownPicker = true
+                            }
+                        }
+                    ) {
+                        val btnText = if (settings.cooldownMode == CooldownMode.SELECTED_ONLY) {
+                            "Contactos con cooldown (${settings.cooldownContacts.size})"
+                        } else {
+                            "Excepciones sin cooldown (${settings.cooldownContacts.size})"
+                        }
+                        Text(btnText)
+                    }
+                }
+
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showPerContactDialog = true }
+                ) {
+                    Text("Tiempos personalizados por contacto (${settings.perContactCooldownSeconds.size})")
+                }
+            }
+        }
+
+        // Canales / Apps
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Apps / Canales activos", style = MaterialTheme.typography.titleMedium)
@@ -260,9 +462,9 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
             }
         }
 
+        // Grupos y horario
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Filtros y control de spam", style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -274,41 +476,6 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
                         onCheckedChange = { ignore -> vm.updateSettings { it.copy(ignoreGroups = ignore) } }
                     )
                 }
-
-                OutlinedTextField(
-                    value = settings.cooldownSeconds.toString(),
-                    onValueChange = { raw ->
-                        val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 0
-                        vm.updateSettings { it.copy(cooldownSeconds = parsed) }
-                    },
-                    label = { Text("Cooldown por chat (segundos)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.filterMode == mode,
-                            onClick = { vm.updateSettings { it.copy(filterMode = mode) } },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-
-                if (settings.filterMode != FilterMode.ALL) {
-                    OutlinedTextField(
-                        value = settings.contactFilterList.joinToString(", "),
-                        onValueChange = { raw ->
-                            val list = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                            vm.updateSettings { it.copy(contactFilterList = list) }
-                        },
-                        label = { Text("Nombres separados por comas") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -322,7 +489,6 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
                         }
                     )
                 }
-
                 if (settings.schedule.enabled) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -354,8 +520,7 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
             OutlinedButton(
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    val json = vm.exportConfigJson(includeApiKey = false)
-                    clipboard.setText(AnnotatedString(json))
+                    clipboard.setText(AnnotatedString(vm.exportConfigJson(includeApiKey = false)))
                     Toast.makeText(context, "Configuración JSON copiada", Toast.LENGTH_SHORT).show()
                 }
             ) {
@@ -368,6 +533,48 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
                 Text("Importar JSON")
             }
         }
+    }
+
+    if (showAudiencePicker) {
+        ContactPickerDialog(
+            title = "Mis contactos excepto...",
+            contacts = phoneContacts,
+            initialSelected = settings.excludedContacts,
+            onDismiss = { showAudiencePicker = false },
+            onConfirm = { chosen ->
+                vm.updateSettings { it.copy(excludedContacts = chosen) }
+                showAudiencePicker = false
+            }
+        )
+    }
+
+    if (showCooldownPicker) {
+        ContactPickerDialog(
+            title = if (settings.cooldownMode == CooldownMode.SELECTED_ONLY) {
+                "Elegir contactos con cooldown"
+            } else {
+                "Excepciones sin cooldown"
+            },
+            contacts = phoneContacts,
+            initialSelected = settings.cooldownContacts,
+            onDismiss = { showCooldownPicker = false },
+            onConfirm = { chosen ->
+                vm.updateSettings { it.copy(cooldownContacts = chosen) }
+                showCooldownPicker = false
+            }
+        )
+    }
+
+    if (showPerContactDialog) {
+        PerContactCooldownDialog(
+            contacts = phoneContacts,
+            currentMap = settings.perContactCooldownSeconds,
+            onDismiss = { showPerContactDialog = false },
+            onSave = { updatedMap ->
+                vm.updateSettings { it.copy(perContactCooldownSeconds = updatedMap) }
+                showPerContactDialog = false
+            }
+        )
     }
 
     if (showImportDialog) {
@@ -398,12 +605,198 @@ private fun HomeScreen(settings: AppSettings, vm: MainViewModel) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cancelar")
-                }
+                TextButton(onClick = { showImportDialog = false }) { Text("Cancelar") }
             }
         )
     }
+}
+
+@Composable
+private fun ContactPickerDialog(
+    title: String,
+    contacts: List<ContactInfo>,
+    initialSelected: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(initialSelected) }
+    var manualEntry by remember { mutableStateOf("") }
+
+    val filtered = contacts.filter {
+        search.isBlank() ||
+            it.displayName.contains(search, ignoreCase = true) ||
+            it.phoneNumber.contains(search)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$title (${selected.size})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text("Buscar contacto") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (contacts.isEmpty()) {
+                    Text(
+                        "No se encontraron contactos o falta permiso. También puedes añadir un nombre exacto:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = manualEntry,
+                            onValueChange = { manualEntry = it },
+                            label = { Text("Nombre") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            val clean = manualEntry.trim()
+                            if (clean.isNotEmpty()) {
+                                selected = selected + clean
+                                manualEntry = ""
+                            }
+                        }) { Text("Añadir") }
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(filtered, key = { "${it.id}_${it.displayName}" }) { c ->
+                            val checked = selected.any { it.equals(c.displayName, ignoreCase = true) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selected = if (checked) {
+                                            selected.filterNot { it.equals(c.displayName, ignoreCase = true) }.toSet()
+                                        } else {
+                                            selected + c.displayName
+                                        }
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        selected = if (checked) {
+                                            selected.filterNot { it.equals(c.displayName, ignoreCase = true) }.toSet()
+                                        } else {
+                                            selected + c.displayName
+                                        }
+                                    }
+                                )
+                                Column {
+                                    Text(c.displayName, fontWeight = FontWeight.Medium)
+                                    if (c.phoneNumber.isNotBlank()) {
+                                        Text(c.phoneNumber, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(selected) }) { Text("Guardar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun PerContactCooldownDialog(
+    contacts: List<ContactInfo>,
+    currentMap: Map<String, Int>,
+    onDismiss: () -> Unit,
+    onSave: (Map<String, Int>) -> Unit
+) {
+    var map by remember { mutableStateOf(currentMap.toMutableMap()) }
+    var nameInput by remember { mutableStateOf("") }
+    var secondsInput by remember { mutableStateOf("120") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cooldown por contacto") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Asigna un tiempo de espera propio a contactos puntuales (ej. 0 para sin espera).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Nombre") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = secondsInput,
+                        onValueChange = { secondsInput = it.filter(Char::isDigit) },
+                        label = { Text("Seg") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val clean = nameInput.trim()
+                        val sec = secondsInput.toIntOrNull() ?: 60
+                        if (clean.isNotEmpty()) {
+                            map = map.toMutableMap().apply { put(clean, sec) }
+                            nameInput = ""
+                        }
+                    }
+                ) {
+                    Text("Añadir / Actualizar")
+                }
+
+                if (contacts.isNotEmpty() && nameInput.isNotBlank()) {
+                    val suggestions = contacts.filter {
+                        it.displayName.contains(nameInput, ignoreCase = true)
+                    }.take(3)
+                    suggestions.forEach { s ->
+                        TextButton(onClick = { nameInput = s.displayName }) {
+                            Text(s.displayName)
+                        }
+                    }
+                }
+
+                LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+                    items(map.entries.toList(), key = { it.key }) { (contact, sec) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("$contact — ${sec}s")
+                            IconButton(onClick = {
+                                map = map.toMutableMap().apply { remove(contact) }
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Quitar")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(map) }) { Text("Guardar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable
@@ -435,7 +828,7 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Se evalúan de arriba hacia abajo. La regla Por defecto se usa si ninguna coincide.",
+                    "Prioridad de arriba hacia abajo. Variables: {nombre}, {hora}, {mensaje}.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(4.dp))
@@ -448,28 +841,43 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
                         editingRule = rule
                     }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(rule.name, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${rule.matchType.label}" +
-                                    (if (rule.pattern.isNotBlank()) ": ${rule.pattern}" else "") +
-                                    if (rule.useAI) " • IA" else " • Texto fijo",
-                                style = MaterialTheme.typography.bodySmall
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rule.name, fontWeight = FontWeight.SemiBold)
+                                val tags = buildList {
+                                    add(rule.matchType.label)
+                                    if (rule.useAI) add("IA") else add("Fija")
+                                    if (rule.chatScope != ChatScope.ALL) add(rule.chatScope.label)
+                                    if (!rule.targetChannel.isNullOrBlank()) {
+                                        add(KNOWN_APPS.firstOrNull { it.first == rule.targetChannel }?.second ?: rule.targetChannel)
+                                    }
+                                    if (rule.delaySeconds > 0) add("delay ${rule.delaySeconds}s")
+                                }
+                                Text(tags.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = rule.enabled,
+                                onCheckedChange = { enabled -> vm.addOrUpdateRule(rule.copy(enabled = enabled)) }
                             )
                         }
-                        Switch(
-                            checked = rule.enabled,
-                            onCheckedChange = { enabled -> vm.addOrUpdateRule(rule.copy(enabled = enabled)) }
-                        )
-                        IconButton(onClick = { vm.deleteRule(rule.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Eliminar")
+                        if (rule.pattern.isNotBlank()) {
+                            Text("Patrón: ${rule.pattern}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            IconButton(onClick = { vm.moveRule(rule.id, -1) }) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "Subir prioridad")
+                            }
+                            IconButton(onClick = { vm.moveRule(rule.id, 1) }) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "Bajar prioridad")
+                            }
+                            IconButton(onClick = { vm.deleteRule(rule.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Eliminar")
+                            }
                         }
                     }
                 }
@@ -502,12 +910,20 @@ private fun RuleEditorDialog(
     var pattern by remember { mutableStateOf(initialRule.pattern) }
     var replyText by remember { mutableStateOf(initialRule.replyText) }
     var useAI by remember { mutableStateOf(initialRule.useAI) }
+    var caseSensitive by remember { mutableStateOf(initialRule.caseSensitive) }
+    var chatScope by remember { mutableStateOf(initialRule.chatScope) }
+    var targetChannel by remember { mutableStateOf(initialRule.targetChannel ?: "") }
+    var delaySeconds by remember { mutableStateOf(initialRule.delaySeconds.toString()) }
+    var overrideCooldown by remember { mutableStateOf(initialRule.overrideCooldownSeconds?.toString() ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isNew) "Nueva regla" else "Editar regla") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -515,6 +931,7 @@ private fun RuleEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("Tipo de coincidencia", style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -533,13 +950,51 @@ private fun RuleEditorDialog(
                         onValueChange = { pattern = it },
                         label = {
                             Text(
-                                if (matchType == MatchType.KEYWORD) "Palabras separadas por comas"
-                                else "Patrón"
+                                when (matchType) {
+                                    MatchType.KEYWORD, MatchType.CONTAINS_ALL -> "Palabras separadas por comas"
+                                    else -> "Patrón"
+                                }
                             )
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Distinguir mayúsculas")
+                        Switch(checked = caseSensitive, onCheckedChange = { caseSensitive = it })
+                    }
+                }
+                Text("Ámbito de chat", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChatScope.entries.forEach { scope ->
+                        FilterChip(
+                            selected = chatScope == scope,
+                            onClick = { chatScope = scope },
+                            label = { Text(scope.label) }
+                        )
+                    }
+                }
+                Text("Canal específico (opcional)", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = targetChannel.isBlank(),
+                        onClick = { targetChannel = "" },
+                        label = { Text("Todos") }
+                    )
+                    KNOWN_APPS.forEach { (pkg, label) ->
+                        FilterChip(
+                            selected = targetChannel == pkg,
+                            onClick = { targetChannel = pkg },
+                            label = { Text(label) }
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -552,10 +1007,26 @@ private fun RuleEditorDialog(
                 OutlinedTextField(
                     value = replyText,
                     onValueChange = { replyText = it },
-                    label = { Text(if (useAI) "Respuesta fija de respaldo" else "Texto de respuesta") },
+                    label = { Text(if (useAI) "Respuesta de respaldo" else "Texto (acepta {nombre}, {hora})") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = delaySeconds,
+                        onValueChange = { delaySeconds = it.filter(Char::isDigit) },
+                        label = { Text("Delay (s)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = overrideCooldown,
+                        onValueChange = { overrideCooldown = it.filter(Char::isDigit) },
+                        label = { Text("Cooldown (opc)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -566,12 +1037,15 @@ private fun RuleEditorDialog(
                         matchType = matchType,
                         pattern = pattern,
                         replyText = replyText,
-                        useAI = useAI
+                        useAI = useAI,
+                        caseSensitive = caseSensitive,
+                        chatScope = chatScope,
+                        targetChannel = targetChannel.ifBlank { null },
+                        delaySeconds = delaySeconds.toIntOrNull()?.coerceIn(0, 30) ?: 0,
+                        overrideCooldownSeconds = overrideCooldown.toIntOrNull()
                     )
                 )
-            }) {
-                Text("Guardar")
-            }
+            }) { Text("Guardar") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
@@ -597,7 +1071,7 @@ private fun AISettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "Configuración de IA (API)",
+            "Personaliza tu IA",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
@@ -618,6 +1092,111 @@ private fun AISettingsScreen(
             }
         }
 
+        // Bloque 1: Contexto del usuario
+        Text(
+            "¿Qué te gustaría que la IA supiera sobre ti para adaptar mejor sus respuestas?",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        OutlinedTextField(
+            value = ai.userContext,
+            onValueChange = { value ->
+                if (value.length <= 500) vm.updateAIConfig { it.copy(userContext = value) }
+            },
+            placeholder = { Text("Ej: Soy diseñador freelance en Caracas. Atiendo de 9am a 6pm...") },
+            minLines = 3,
+            supportingText = {
+                Text(
+                    "${ai.userContext.length}/500",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Bloque 2: Selector de estilo en cuadrícula 2x2
+        Text(
+            "¿Cómo te gustaría que respondiera?",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        val styles = AIResponseStyle.entries
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            styles.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowItems.forEach { style ->
+                        val isSelected = ai.responseStyle == style
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { vm.updateAIConfig { it.copy(responseStyle = style) } },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(style.title, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(2.dp))
+                                Text(style.subtitle, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bloque 3: Instrucción personalizada / Voz
+        Text(
+            "Instrucción personalizada: ¿Cómo debería comportarse?",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        OutlinedTextField(
+            value = ai.customInstructions,
+            onValueChange = { value ->
+                if (value.length <= 4000) vm.updateAIConfig { it.copy(customInstructions = value) }
+            },
+            placeholder = { Text("VOZ
+Habla cercano y natural, evita frases robóticas, no prometas precios...") },
+            minLines = 5,
+            supportingText = {
+                Text(
+                    "${ai.customInstructions.length}/4000",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Mantener contexto en la conversación")
+            Switch(
+                checked = ai.enableConversationContext,
+                onCheckedChange = { flag -> vm.updateAIConfig { it.copy(enableConversationContext = flag) } }
+            )
+        }
+
+        // Bloque técnico API
+        Text(
+            "Conexión con API",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -669,14 +1248,6 @@ private fun AISettingsScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        OutlinedTextField(
-            value = ai.systemPrompt,
-            onValueChange = { value -> vm.updateAIConfig { it.copy(systemPrompt = value) } },
-            label = { Text("System Prompt (tono y reglas)") },
-            minLines = 3,
-            modifier = Modifier.fillMaxWidth()
-        )
-
         Text("Temperatura: ${"%.1f".format(ai.temperature)}")
         Slider(
             value = ai.temperature.toFloat(),
@@ -688,7 +1259,7 @@ private fun AISettingsScreen(
             OutlinedTextField(
                 value = ai.maxTokens.toString(),
                 onValueChange = { raw ->
-                    val n = raw.filter(Char::isDigit).toIntOrNull() ?: 160
+                    val n = raw.filter(Char::isDigit).toIntOrNull() ?: 180
                     vm.updateAIConfig { it.copy(maxTokens = n) }
                 },
                 label = { Text("Max tokens") },
@@ -714,18 +1285,6 @@ private fun AISettingsScreen(
             minLines = 2,
             modifier = Modifier.fillMaxWidth()
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Enviar respaldo si hay error de API")
-            Switch(
-                checked = ai.replyWithFallbackOnError,
-                onCheckedChange = { flag -> vm.updateAIConfig { it.copy(replyWithFallbackOnError = flag) } }
-            )
-        }
 
         Button(
             onClick = { vm.testAIConnection() },
@@ -771,9 +1330,7 @@ private fun LogsScreen(logs: List<LogEntry>, vm: MainViewModel) {
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
-            TextButton(onClick = { vm.clearLogs() }) {
-                Text("Limpiar")
-            }
+            TextButton(onClick = { vm.clearLogs() }) { Text("Limpiar") }
         }
 
         if (logs.isEmpty()) {
@@ -809,4 +1366,13 @@ private fun isNotificationListenerEnabled(context: Context): Boolean {
         ?: return false
     val cn = ComponentName(context, AutoReplyNotificationListener::class.java)
     return flat.contains(cn.flattenToString())
+}
+
+private fun hasPostNotificationsPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else true
 }

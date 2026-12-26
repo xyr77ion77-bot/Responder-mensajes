@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class InMemoryLogger(private val maxEntries: Int = 100) : LoggerPort {
+class InMemoryLogger(private val maxEntries: Int = 120) : LoggerPort {
 
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logsFlow: StateFlow<List<LogEntry>> = _logs.asStateFlow()

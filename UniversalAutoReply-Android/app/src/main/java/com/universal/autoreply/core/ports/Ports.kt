@@ -4,24 +4,16 @@ import com.universal.autoreply.core.model.AIConfig
 import com.universal.autoreply.core.model.AIResult
 import com.universal.autoreply.core.model.AppSettings
 import com.universal.autoreply.core.model.ChatTurn
+import com.universal.autoreply.core.model.ContactInfo
 import com.universal.autoreply.core.model.IncomingMessage
 import com.universal.autoreply.core.model.LogEntry
 import com.universal.autoreply.core.model.LogLevel
 
-/**
- * Puerto de Mensajería (Arquitectura Hexagonal).
- * Implementa esta interfaz para añadir cualquier canal nuevo:
- * Android NotificationListener, Telegram Bot API, WhatsApp Cloud API, Discord, Webhook, etc.
- */
 interface MessageChannelAdapter {
     val channelId: String
     suspend fun sendReply(incoming: IncomingMessage, replyText: String): Boolean
 }
 
-/**
- * Puerto de IA.
- * Implementa esta interfaz para integrar cualquier LLM REST o local (Ollama, etc.).
- */
 interface AIProviderAdapter {
     suspend fun generateReply(
         config: AIConfig,
@@ -32,10 +24,12 @@ interface AIProviderAdapter {
     suspend fun testConnection(config: AIConfig): AIResult
 }
 
-/**
- * Puerto de Almacenamiento.
- * Permite persistir configuración y claves en Android Keystore, SQLite, archivo JSON o env vars.
- */
+interface ContactsPort {
+    fun hasPermission(): Boolean
+    fun getAllContacts(): List<ContactInfo>
+    fun isSavedContact(senderName: String): Boolean
+}
+
 interface StorageAdapter {
     fun loadSettings(): AppSettings
     fun saveSettings(settings: AppSettings)
@@ -43,9 +37,6 @@ interface StorageAdapter {
     fun importFromJson(json: String): AppSettings
 }
 
-/**
- * Puerto de Registro para depuración y auditoría en UI o consola.
- */
 interface LoggerPort {
     fun log(level: LogLevel, channel: String, sender: String, summary: String)
     fun getLogs(): List<LogEntry>

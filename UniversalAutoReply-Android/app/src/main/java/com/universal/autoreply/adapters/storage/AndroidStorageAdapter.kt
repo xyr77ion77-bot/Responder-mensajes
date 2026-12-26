@@ -6,8 +6,11 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.universal.autoreply.core.model.AIConfig
 import com.universal.autoreply.core.model.AIProviderPreset
+import com.universal.autoreply.core.model.AIResponseStyle
 import com.universal.autoreply.core.model.AppSettings
-import com.universal.autoreply.core.model.FilterMode
+import com.universal.autoreply.core.model.AudienceMode
+import com.universal.autoreply.core.model.ChatScope
+import com.universal.autoreply.core.model.CooldownMode
 import com.universal.autoreply.core.model.MatchType
 import com.universal.autoreply.core.model.ReplyRule
 import com.universal.autoreply.core.model.ScheduleConfig
@@ -18,7 +21,7 @@ import org.json.JSONObject
 class AndroidStorageAdapter(context: Context) : StorageAdapter {
 
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("autoreply_settings", Context.MODE_PRIVATE)
+        context.getSharedPreferences("autoreply_settings_v2", Context.MODE_PRIVATE)
 
     private val securePrefs: SharedPreferences = runCatching {
         val masterKey = MasterKey.Builder(context)
@@ -48,9 +51,8 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
         securePrefs.edit().putString(KEY_API_KEY, settings.aiConfig.apiKey).apply()
     }
 
-    override fun exportToJson(settings: AppSettings, includeApiKey: Boolean): String {
-        return serializeSettings(settings, includeApiKey = includeApiKey)
-    }
+    override fun exportToJson(settings: AppSettings, includeApiKey: Boolean): String =
+        serializeSettings(settings, includeApiKey = includeApiKey)
 
     override fun importFromJson(json: String): AppSettings {
         val imported = parseSettings(json)
@@ -65,13 +67,19 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
     }
 
     private fun serializeSettings(settings: AppSettings, includeApiKey: Boolean): String {
+        val perContactObj = JSONObject()
+        settings.perContactCooldownSeconds.forEach { (k, v) -> perContactObj.put(k, v) }
+
         val root = JSONObject().apply {
             put("masterEnabled", settings.masterEnabled)
             put("enabledChannels", JSONArray(settings.enabledChannels.toList()))
             put("ignoreGroups", settings.ignoreGroups)
+            put("audienceMode", settings.audienceMode.name)
+            put("excludedContacts", JSONArray(settings.excludedContacts.toList()))
             put("cooldownSeconds", settings.cooldownSeconds)
-            put("filterMode", settings.filterMode.name)
-            put("contactFilterList", JSONArray(settings.contactFilterList.toList()))
+            put("cooldownMode", settings.cooldownMode.name)
+            put("cooldownContacts", JSONArray(settings.cooldownContacts.toList()))
+            put("perContactCooldownSeconds", perContactObj)
 
             put(
                 "schedule",
@@ -96,6 +104,11 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
                                 put("replyText", rule.replyText)
                                 put("useAI", rule.useAI)
                                 put("enabled", rule.enabled)
+                                put("caseSensitive", rule.caseSensitive)
+                                put("chatScope", rule.chatScope.name)
+                                put("targetChannel", rule.targetChannel ?: "")
+                                put("delaySeconds", rule.delaySeconds)
+                                put("overrideCooldownSeconds", rule.overrideCooldownSeconds ?: -1)
                             }
                         )
                     }
@@ -110,7 +123,10 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
                     put("baseUrl", settings.aiConfig.baseUrl)
                     put("apiKey", if (includeApiKey) settings.aiConfig.apiKey else "")
                     put("model", settings.aiConfig.model)
-                    put("systemPrompt", settings.aiConfig.systemPrompt)
+                    put("userContext", settings.aiConfig.userContext)
+                    put("responseStyle", settings.aiConfig.responseStyle.name)
+                    put("customInstructions", settings.aiConfig.customInstructions)
+                    put("enableConversationContext", settings.aiConfig.enableConversationContext)
                     put("temperature", settings.aiConfig.temperature)
                     put("maxTokens", settings.aiConfig.maxTokens)
                     put("timeoutSeconds", settings.aiConfig.timeoutSeconds)
@@ -127,7 +143,18 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
         val root = JSONObject(raw)
         val channels = root.optJSONArray("enabledChannels")?.toStringSet()
             ?: AppSettings().enabledChannels
-        val contacts = root.optJSONArray("contactFilterList")?.toStringSet() ?: emptySet()
+        val excluded = root.optJSONArray("excludedContacts")?.toStringSet() ?: emptySet()
+        val cooldownList = root.optJSONArray("cooldownContacts")?.toStringSet() ?: emptySet()
+
+        val perContactMap = mutableMapOf<String, Int>()
+        val perContactObj = root.optJSONObject("perContactCooldownSeconds")
+        if (perContactObj != null) {
+            val keys = perContactObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                perContactMap[key] = perContactObj.optInt(key, 60)
+            }
+        }
 
         val schedObj = root.optJSONObject("schedule")
         val schedule = if (schedObj != null) {
@@ -145,6 +172,8 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
         val rules = if (rulesArr != null) {
             (0 until rulesArr.length()).map { i ->
                 val obj = rulesArr.getJSONObject(i)
+                val overrideRaw = obj.optInt("overrideCooldownSeconds", -1)
+                val targetRaw = obj.optString("targetChannel", "")
                 ReplyRule(
                     id = obj.optString("id"),
                     name = obj.optString("name", "Regla"),
@@ -154,7 +183,14 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
                     pattern = obj.optString("pattern", ""),
                     replyText = obj.optString("replyText", ""),
                     useAI = obj.optBoolean("useAI", false),
-                    enabled = obj.optBoolean("enabled", true)
+                    enabled = obj.optBoolean("enabled", true),
+                    caseSensitive = obj.optBoolean("caseSensitive", false),
+                    chatScope = runCatching {
+                        ChatScope.valueOf(obj.optString("chatScope", ChatScope.ALL.name))
+                    }.getOrDefault(ChatScope.ALL),
+                    targetChannel = targetRaw.ifBlank { null },
+                    delaySeconds = obj.optInt("delaySeconds", 0),
+                    overrideCooldownSeconds = if (overrideRaw >= 0) overrideRaw else null
                 )
             }
         } else {
@@ -171,9 +207,14 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
                 baseUrl = aiObj.optString("baseUrl", AIProviderPreset.GEMINI.defaultBaseUrl),
                 apiKey = aiObj.optString("apiKey", ""),
                 model = aiObj.optString("model", AIProviderPreset.GEMINI.defaultModel),
-                systemPrompt = aiObj.optString("systemPrompt", AIConfig().systemPrompt),
+                userContext = aiObj.optString("userContext", ""),
+                responseStyle = runCatching {
+                    AIResponseStyle.valueOf(aiObj.optString("responseStyle", AIResponseStyle.DEFAULT.name))
+                }.getOrDefault(AIResponseStyle.DEFAULT),
+                customInstructions = aiObj.optString("customInstructions", ""),
+                enableConversationContext = aiObj.optBoolean("enableConversationContext", true),
                 temperature = aiObj.optDouble("temperature", 0.6),
-                maxTokens = aiObj.optInt("maxTokens", 160),
+                maxTokens = aiObj.optInt("maxTokens", 180),
                 timeoutSeconds = aiObj.optInt("timeoutSeconds", 8),
                 historySize = aiObj.optInt("historySize", 4),
                 fallbackReply = aiObj.optString("fallbackReply", AIConfig().fallbackReply),
@@ -187,11 +228,16 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
             masterEnabled = root.optBoolean("masterEnabled", false),
             enabledChannels = channels,
             ignoreGroups = root.optBoolean("ignoreGroups", true),
+            audienceMode = runCatching {
+                AudienceMode.valueOf(root.optString("audienceMode", AudienceMode.EVERYONE.name))
+            }.getOrDefault(AudienceMode.EVERYONE),
+            excludedContacts = excluded,
             cooldownSeconds = root.optInt("cooldownSeconds", 60),
-            filterMode = runCatching {
-                FilterMode.valueOf(root.optString("filterMode", FilterMode.ALL.name))
-            }.getOrDefault(FilterMode.ALL),
-            contactFilterList = contacts,
+            cooldownMode = runCatching {
+                CooldownMode.valueOf(root.optString("cooldownMode", CooldownMode.EVERYONE.name))
+            }.getOrDefault(CooldownMode.EVERYONE),
+            cooldownContacts = cooldownList,
+            perContactCooldownSeconds = perContactMap,
             schedule = schedule,
             rules = rules,
             aiConfig = aiConfig

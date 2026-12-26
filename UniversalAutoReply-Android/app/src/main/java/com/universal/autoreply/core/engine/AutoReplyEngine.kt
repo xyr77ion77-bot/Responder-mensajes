@@ -2,8 +2,10 @@ package com.universal.autoreply.core.engine
 
 import com.universal.autoreply.core.model.AIResult
 import com.universal.autoreply.core.model.AppSettings
+import com.universal.autoreply.core.model.AudienceMode
+import com.universal.autoreply.core.model.ChatScope
 import com.universal.autoreply.core.model.ChatTurn
-import com.universal.autoreply.core.model.FilterMode
+import com.universal.autoreply.core.model.CooldownMode
 import com.universal.autoreply.core.model.IncomingMessage
 import com.universal.autoreply.core.model.LogLevel
 import com.universal.autoreply.core.model.MatchType
@@ -11,19 +13,24 @@ import com.universal.autoreply.core.model.OutgoingReply
 import com.universal.autoreply.core.model.ReplyRule
 import com.universal.autoreply.core.model.ScheduleConfig
 import com.universal.autoreply.core.ports.AIProviderAdapter
+import com.universal.autoreply.core.ports.ContactsPort
 import com.universal.autoreply.core.ports.LoggerPort
 import com.universal.autoreply.core.ports.MessageChannelAdapter
 import com.universal.autoreply.core.ports.StorageAdapter
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Núcleo universal del autorespondedor.
- * No depende de Android ni de ninguna librería externa específica de plataforma.
+ * Núcleo universal (Arquitectura Hexagonal) sin dependencias de Android.
  */
 class AutoReplyEngine(
     private val storage: StorageAdapter,
     private val logger: LoggerPort,
+    private val contactsPort: ContactsPort,
     private val aiProviderResolver: (AppSettings) -> AIProviderAdapter
 ) {
     private val lastReplyTimestamps = ConcurrentHashMap<String, Long>()
@@ -36,11 +43,7 @@ class AutoReplyEngine(
     ): OutgoingReply? {
         val settings = storage.loadSettings()
 
-        if (!settings.masterEnabled) return null
-
-        if (message.text.isBlank()) {
-            return null
-        }
+        if (!settings.masterEnabled || message.text.isBlank()) return null
 
         if (settings.enabledChannels.isNotEmpty() && message.channelId !in settings.enabledChannels) {
             return null
@@ -51,8 +54,14 @@ class AutoReplyEngine(
             return null
         }
 
-        if (!passesContactFilter(message.senderName, settings.filterMode, settings.contactFilterList)) {
-            logger.log(LogLevel.SKIPPED, message.channelId, message.senderName, "Filtrado por lista de contactos")
+        val isSavedContact = contactsPort.isSavedContact(message.senderName)
+        if (!passesAudience(message.senderName, isSavedContact, settings.audienceMode, settings.excludedContacts)) {
+            logger.log(
+                LogLevel.SKIPPED,
+                message.channelId,
+                message.senderName,
+                "Excluido por regla de audiencia (${settings.audienceMode.label})"
+            )
             return null
         }
 
@@ -63,41 +72,52 @@ class AutoReplyEngine(
 
         val conversationKey = "${message.channelId}::${message.conversationId}"
 
-        // Protección contra bucles: ignora si coincide exactamente con nuestra última respuesta
+        // Protección contra bucles infinitos
         val previousOwnText = lastSentTexts[conversationKey]
         if (previousOwnText != null && previousOwnText.equals(message.text.trim(), ignoreCase = true)) {
             return null
         }
 
-        // Control de enfriamiento (cooldown)
-        val cooldownMillis = settings.cooldownSeconds * 1000L
+        val matchedRule = findMatchingRule(message, settings.rules) ?: return null
+
+        // Evaluación de cooldown (global, por audiencia o personalizado por contacto)
+        val cooldownSec = resolveCooldownSeconds(
+            senderName = message.senderName,
+            isSavedContact = isSavedContact,
+            settings = settings,
+            matchedRule = matchedRule
+        )
+        val cooldownMillis = cooldownSec * 1000L
         val lastReplyAt = lastReplyTimestamps[conversationKey] ?: 0L
         if (cooldownMillis > 0 && (message.timestampMillis - lastReplyAt) < cooldownMillis) {
             logger.log(
                 LogLevel.SKIPPED,
                 message.channelId,
                 message.senderName,
-                "En cooldown (${settings.cooldownSeconds}s)"
+                "En cooldown (${cooldownSec}s)"
             )
             return null
         }
 
-        val matchedRule = findMatchingRule(message.text, settings.rules)
-            ?: return null
-
         val replyContent = resolveReplyText(matchedRule, settings, conversationKey, message)
             ?: return null
+
+        if (matchedRule.delaySeconds > 0) {
+            delay(matchedRule.delaySeconds.coerceIn(1, 30) * 1000L)
+        }
 
         val sent = channelAdapter.sendReply(message, replyContent.first)
         if (sent) {
             lastReplyTimestamps[conversationKey] = System.currentTimeMillis()
             lastSentTexts[conversationKey] = replyContent.first.trim()
-            appendHistory(
-                key = conversationKey,
-                userText = message.text,
-                assistantText = replyContent.first,
-                maxTurns = settings.aiConfig.historySize
-            )
+            if (settings.aiConfig.enableConversationContext) {
+                appendHistory(
+                    key = conversationKey,
+                    userText = message.text,
+                    assistantText = replyContent.first,
+                    maxTurns = settings.aiConfig.historySize
+                )
+            }
             logger.log(
                 level = LogLevel.SENT,
                 channel = message.channelId,
@@ -116,10 +136,53 @@ class AutoReplyEngine(
                 level = LogLevel.ERROR,
                 channel = message.channelId,
                 sender = message.senderName,
-                summary = "No se pudo enviar la respuesta a través del canal"
+                summary = "No se pudo enviar la respuesta en el canal"
             )
             return null
         }
+    }
+
+    internal fun passesAudience(
+        senderName: String,
+        isSavedContact: Boolean,
+        audienceMode: AudienceMode,
+        excludedContacts: Set<String>
+    ): Boolean {
+        val norm = senderName.trim().lowercase()
+        val isExcluded = excludedContacts.any { it.trim().lowercase() == norm }
+        return when (audienceMode) {
+            AudienceMode.EVERYONE -> true
+            AudienceMode.MY_CONTACTS -> isSavedContact
+            AudienceMode.MY_CONTACTS_EXCEPT -> isSavedContact && !isExcluded
+            AudienceMode.NOBODY -> false
+        }
+    }
+
+    internal fun resolveCooldownSeconds(
+        senderName: String,
+        isSavedContact: Boolean,
+        settings: AppSettings,
+        matchedRule: ReplyRule
+    ): Int {
+        // 1) Cooldown específico de la regla si existe
+        matchedRule.overrideCooldownSeconds?.let { return it.coerceAtLeast(0) }
+
+        // 2) Cooldown personalizado por contacto
+        val norm = senderName.trim().lowercase()
+        settings.perContactCooldownSeconds.entries
+            .firstOrNull { it.key.trim().lowercase() == norm }
+            ?.let { return it.value.coerceAtLeast(0) }
+
+        // 3) Audiencia de cooldown estilo WhatsApp
+        val inList = settings.cooldownContacts.any { it.trim().lowercase() == norm }
+        val applies = when (settings.cooldownMode) {
+            CooldownMode.EVERYONE -> true
+            CooldownMode.MY_CONTACTS -> isSavedContact
+            CooldownMode.MY_CONTACTS_EXCEPT -> isSavedContact && !inList
+            CooldownMode.SELECTED_ONLY -> inList
+            CooldownMode.NOBODY -> false
+        }
+        return if (applies) settings.cooldownSeconds.coerceAtLeast(0) else 0
     }
 
     private suspend fun resolveReplyText(
@@ -131,14 +194,14 @@ class AutoReplyEngine(
         val aiConfig = settings.aiConfig
         if (rule.useAI && aiConfig.enabled && aiConfig.apiKey.isNotBlank()) {
             val adapter = aiProviderResolver(settings)
-            val history = getHistory(conversationKey)
+            val history = if (aiConfig.enableConversationContext) getHistory(conversationKey) else emptyList()
             return when (val result = adapter.generateReply(aiConfig, history, message)) {
-                is AIResult.Success -> result.text.trim() to true
+                is AIResult.Success -> applyTemplateVars(result.text.trim(), message) to true
                 is AIResult.Error -> {
                     logger.log(LogLevel.ERROR, message.channelId, message.senderName, "Error IA: ${result.message}")
                     if (aiConfig.replyWithFallbackOnError) {
                         val fallback = rule.replyText.ifBlank { aiConfig.fallbackReply }
-                        if (fallback.isNotBlank()) fallback to false else null
+                        if (fallback.isNotBlank()) applyTemplateVars(fallback, message) to false else null
                     } else {
                         null
                     }
@@ -147,24 +210,56 @@ class AutoReplyEngine(
         }
 
         val staticText = rule.replyText.ifBlank { aiConfig.fallbackReply }
-        return if (staticText.isNotBlank()) staticText to false else null
+        return if (staticText.isNotBlank()) applyTemplateVars(staticText, message) to false else null
     }
 
-    internal fun findMatchingRule(text: String, rules: List<ReplyRule>): ReplyRule? {
-        val normalized = text.trim().lowercase()
-        val activeRules = rules.filter { it.enabled }
+    private fun applyTemplateVars(template: String, message: IncomingMessage): String {
+        val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestampMillis))
+        return template
+            .replace("{nombre}", message.senderName)
+            .replace("{hora}", timeText)
+            .replace("{mensaje}", message.text)
+    }
+
+    internal fun findMatchingRule(message: IncomingMessage, rules: List<ReplyRule>): ReplyRule? {
+        val text = message.text.trim()
+        val activeRules = rules.filter { rule ->
+            rule.enabled &&
+                (rule.targetChannel.isNullOrBlank() || rule.targetChannel == message.channelId) &&
+                when (rule.chatScope) {
+                    ChatScope.ALL -> true
+                    ChatScope.DIRECT_ONLY -> !message.isGroup
+                    ChatScope.GROUPS_ONLY -> message.isGroup
+                }
+        }
 
         for (rule in activeRules) {
             if (rule.matchType == MatchType.DEFAULT) continue
+            val haystack = if (rule.caseSensitive) text else text.lowercase()
             val matched = when (rule.matchType) {
-                MatchType.EXACT -> normalized == rule.pattern.trim().lowercase()
+                MatchType.EXACT -> {
+                    val needle = if (rule.caseSensitive) rule.pattern.trim() else rule.pattern.trim().lowercase()
+                    haystack == needle
+                }
                 MatchType.KEYWORD -> rule.pattern
                     .split(",")
-                    .map { it.trim().lowercase() }
+                    .map { if (rule.caseSensitive) it.trim() else it.trim().lowercase() }
                     .filter { it.isNotEmpty() }
-                    .any { normalized.contains(it) }
+                    .any { haystack.contains(it) }
+                MatchType.STARTS_WITH -> {
+                    val needle = if (rule.caseSensitive) rule.pattern.trim() else rule.pattern.trim().lowercase()
+                    needle.isNotEmpty() && haystack.startsWith(needle)
+                }
+                MatchType.CONTAINS_ALL -> {
+                    val tokens = rule.pattern
+                        .split(",")
+                        .map { if (rule.caseSensitive) it.trim() else it.trim().lowercase() }
+                        .filter { it.isNotEmpty() }
+                    tokens.isNotEmpty() && tokens.all { haystack.contains(it) }
+                }
                 MatchType.REGEX -> runCatching {
-                    Regex(rule.pattern, RegexOption.IGNORE_CASE).containsMatchIn(text)
+                    val opts = if (rule.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                    Regex(rule.pattern, opts).containsMatchIn(text)
                 }.getOrDefault(false)
                 MatchType.DEFAULT -> false
             }
@@ -172,21 +267,6 @@ class AutoReplyEngine(
         }
 
         return activeRules.firstOrNull { it.matchType == MatchType.DEFAULT }
-    }
-
-    internal fun passesContactFilter(
-        senderName: String,
-        filterMode: FilterMode,
-        filterList: Set<String>
-    ): Boolean {
-        if (filterMode == FilterMode.ALL) return true
-        val normalizedSender = senderName.trim().lowercase()
-        val inList = filterList.any { it.trim().lowercase() == normalizedSender }
-        return when (filterMode) {
-            FilterMode.WHITELIST -> inList
-            FilterMode.BLACKLIST -> !inList
-            FilterMode.ALL -> true
-        }
     }
 
     internal fun isWithinSchedule(schedule: ScheduleConfig, timestampMillis: Long): Boolean {
@@ -205,9 +285,7 @@ class AutoReplyEngine(
 
     private fun getHistory(key: String): List<ChatTurn> {
         val deque = conversationHistory[key] ?: return emptyList()
-        synchronized(deque) {
-            return deque.toList()
-        }
+        synchronized(deque) { return deque.toList() }
     }
 
     private fun appendHistory(key: String, userText: String, assistantText: String, maxTurns: Int) {
@@ -216,15 +294,7 @@ class AutoReplyEngine(
         synchronized(deque) {
             deque.addLast(ChatTurn(role = "user", content = userText))
             deque.addLast(ChatTurn(role = "assistant", content = assistantText))
-            while (deque.size > maxTurns) {
-                deque.removeFirst()
-            }
+            while (deque.size > maxTurns) deque.removeFirst()
         }
-    }
-
-    fun clearRuntimeCaches() {
-        lastReplyTimestamps.clear()
-        lastSentTexts.clear()
-        conversationHistory.clear()
     }
 }
