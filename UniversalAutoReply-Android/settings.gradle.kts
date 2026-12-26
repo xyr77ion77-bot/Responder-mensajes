@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "UniversalAutoReply"
+rootProject.name = "NexoBot"
 include(":app")

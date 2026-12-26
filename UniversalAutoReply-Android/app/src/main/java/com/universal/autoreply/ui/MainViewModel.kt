@@ -27,6 +27,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _phoneContacts = MutableStateFlow<List<ContactInfo>>(emptyList())
     val phoneContacts: StateFlow<List<ContactInfo>> = _phoneContacts.asStateFlow()
 
+    private val _isLoadingContacts = MutableStateFlow(false)
+    val isLoadingContacts: StateFlow<Boolean> = _isLoadingContacts.asStateFlow()
+
     private val _testStatus = MutableStateFlow<String?>(null)
     val testStatus: StateFlow<String?> = _testStatus.asStateFlow()
 
@@ -34,7 +37,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val isTestingAI: StateFlow<Boolean> = _isTestingAI.asStateFlow()
 
     init {
-        refreshContacts()
         viewModelScope.launch {
             container.settingsChangedFlow.collect { updated ->
                 _settings.value = updated
@@ -44,9 +46,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun hasContactsPermission(): Boolean = container.contacts.hasPermission()
 
-    fun refreshContacts() {
+    fun refreshContacts(force: Boolean = false) {
+        if (!force && _phoneContacts.value.isNotEmpty()) return
+        if (!hasContactsPermission()) return
         viewModelScope.launch(Dispatchers.IO) {
+            _isLoadingContacts.value = true
             _phoneContacts.value = container.contacts.getAllContacts()
+            _isLoadingContacts.value = false
         }
     }
 
@@ -55,6 +61,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         _settings.value = updated
         container.storage.saveSettings(updated)
         ActiveStatusNotification.sync(container.appContext, updated)
+    }
+
+    fun completeWelcome() {
+        updateSettings { it.copy(hasSeenWelcome = true) }
     }
 
     fun toggleChannel(packageName: String) {

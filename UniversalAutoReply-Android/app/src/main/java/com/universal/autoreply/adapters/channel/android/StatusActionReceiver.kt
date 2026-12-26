@@ -13,7 +13,7 @@ class StatusActionReceiver : BroadcastReceiver() {
         val updated = app.container.storage.loadSettings().copy(masterEnabled = false)
         app.container.storage.saveSettings(updated)
         app.container.settingsChangedFlow.tryEmit(updated)
-        app.container.logger.log(LogLevel.INFO, "sistema", "Usuario", "Autorespondedor pausado desde la notificación")
+        app.container.logger.log(LogLevel.INFO, "sistema", "Usuario", "NexoBot pausado desde la notificación")
         ActiveStatusNotification.sync(context, updated)
     }
 }

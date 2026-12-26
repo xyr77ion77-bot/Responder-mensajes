@@ -7,6 +7,7 @@ import androidx.security.crypto.MasterKey
 import com.universal.autoreply.core.model.AIConfig
 import com.universal.autoreply.core.model.AIProviderPreset
 import com.universal.autoreply.core.model.AIResponseStyle
+import com.universal.autoreply.core.model.AccentTheme
 import com.universal.autoreply.core.model.AppSettings
 import com.universal.autoreply.core.model.AudienceMode
 import com.universal.autoreply.core.model.ChatScope
@@ -21,7 +22,7 @@ import org.json.JSONObject
 class AndroidStorageAdapter(context: Context) : StorageAdapter {
 
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("autoreply_settings_v2", Context.MODE_PRIVATE)
+        context.getSharedPreferences("nexobot_settings_v3", Context.MODE_PRIVATE)
 
     private val securePrefs: SharedPreferences = runCatching {
         val masterKey = MasterKey.Builder(context)
@@ -72,6 +73,8 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
 
         val root = JSONObject().apply {
             put("masterEnabled", settings.masterEnabled)
+            put("hasSeenWelcome", settings.hasSeenWelcome)
+            put("accentTheme", settings.accentTheme.name)
             put("enabledChannels", JSONArray(settings.enabledChannels.toList()))
             put("ignoreGroups", settings.ignoreGroups)
             put("audienceMode", settings.audienceMode.name)
@@ -226,6 +229,10 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
 
         return AppSettings(
             masterEnabled = root.optBoolean("masterEnabled", false),
+            hasSeenWelcome = root.optBoolean("hasSeenWelcome", false),
+            accentTheme = runCatching {
+                AccentTheme.valueOf(root.optString("accentTheme", AccentTheme.CYAN.name))
+            }.getOrDefault(AccentTheme.CYAN),
             enabledChannels = channels,
             ignoreGroups = root.optBoolean("ignoreGroups", true),
             audienceMode = runCatching {

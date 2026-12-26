@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.UniversalAutoReply" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.NexoBot" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1E1F22</item>
+    </style>
 </resources>

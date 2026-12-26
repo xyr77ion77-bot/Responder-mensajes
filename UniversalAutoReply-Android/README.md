@@ -1,10 +1,10 @@
-# Universal AutoReply v2 (Android + Arquitectura Hexagonal)
+# NexoBot v3 (Android + Arquitectura Hexagonal + UI estilo Discord)
 
-Mejoras incluidas en la v2:
-- **Contactos reales del teléfono (`READ_CONTACTS`)** con selector visual buscable y audiencia estilo WhatsApp: *Todos*, *Mis contactos*, *Mis contactos excepto...* y *Nadie*.
-- **Notificación persistente de estado activo** (`POST_NOTIFICATIONS`) con botón rápido **Pausar**.
-- **Cooldown avanzado** estilo WhatsApp (*Todos*, *Mis contactos*, *Mis contactos excepto...*, *Solo seleccionados*, *Nadie*) + tiempos personalizados por contacto específico.
-- **Reglas ampliadas**: *Exacta*, *Palabra clave*, *Empieza con*, *Contiene todas*, *Regex*, *Por defecto*, distinguir mayúsculas, ámbito (*Directos / Grupos*), canal específico, delay simulado, cooldown propio por regla, variables `{nombre}`, `{hora}`, `{mensaje}` y botones para reordenar prioridad (↑ / ↓).
-- **Personalización de IA estructurada**: contexto sobre ti (0/500), selector de estilo 2×2 (*Por defecto*, *Conciso*, *Socrático*, *Formal*), instrucciones de voz (0/4000) e historial de conversación opcional.
-- Modelo por defecto actualizado a **`gemini-3.5-flash-lite`**.
-- Incluye `.github/workflows/build-apk.yml` listo para compilar en GitHub Actions.
+## Novedades v3
+- **Identidad NexoBot** con tus 3 íconos de nodos integrados:
+  - Launcher icon adaptativo (`mipmap-anydpi-v26` + todas las densidades `mdpi` a `xxxhdpi`).
+  - Capa `monochrome` para **íconos tematizados en Android 13+**.
+  - Selector de tonalidad dentro de la app (*Cian Nexo*, *Blurple*, *Verde*, *Rosa*, *Ámbar*) que tiñe el ícono monocromo y los acentos al instante.
+- **Interfaz estilo Discord** (`#1E1F22`, `#2B2D31`, `#313338`) con barra superior `# inicio / # contactos / # reglas / # ia / # registro` y punto de estado en línea.
+- **Pantalla de bienvenida** ligera con el logo de NexoBot (solo la primera vez).
+- **Pestaña dedicada de Chats / Contactos** rápida (sin lag): carga en segundo plano (`Dispatchers.IO`), lupa de búsqueda filtrada con `remember` y botón **Selec. Todo / Quitar todo**.

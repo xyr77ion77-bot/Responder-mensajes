@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">Universal AutoReply</string>
-    <string name="notification_service_label">Servicio Universal AutoReply</string>
+    <string name="app_name">NexoBot</string>
+    <string name="notification_service_label">Servicio NexoBot</string>
 </resources>

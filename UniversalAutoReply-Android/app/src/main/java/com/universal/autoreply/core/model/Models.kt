@@ -22,7 +22,7 @@ data class OutgoingReply(
 )
 
 data class ChatTurn(
-    val role: String, // "user" o "assistant"
+    val role: String,
     val content: String,
     val timestampMillis: Long = System.currentTimeMillis()
 )
@@ -32,6 +32,14 @@ data class ContactInfo(
     val displayName: String,
     val phoneNumber: String = ""
 )
+
+enum class AccentTheme(val label: String, val hex: Long) {
+    CYAN("Cian Nexo", 0xFF00E5D1),
+    BLURPLE("Blurple", 0xFF5865F2),
+    EMERALD("Verde", 0xFF23A55A),
+    FUCHSIA("Rosa", 0xFFEB459E),
+    AMBER("Ámbar", 0xFFFEE75C)
+}
 
 enum class AudienceMode(val label: String, val description: String) {
     EVERYONE("Todos", "Aplica a cualquier persona"),
@@ -73,7 +81,7 @@ data class ReplyRule(
     val enabled: Boolean = true,
     val caseSensitive: Boolean = false,
     val chatScope: ChatScope = ChatScope.ALL,
-    val targetChannel: String? = null, // null = cualquier canal
+    val targetChannel: String? = null,
     val delaySeconds: Int = 0,
     val overrideCooldownSeconds: Int? = null
 )
@@ -138,7 +146,6 @@ data class AIConfig(
     val baseUrl: String = AIProviderPreset.GEMINI.defaultBaseUrl,
     val apiKey: String = "",
     val model: String = AIProviderPreset.GEMINI.defaultModel,
-    // Personalización estructurada del System Prompt
     val userContext: String = "",
     val responseStyle: AIResponseStyle = AIResponseStyle.DEFAULT,
     val customInstructions: String = "",
@@ -150,18 +157,14 @@ data class AIConfig(
     val fallbackReply: String = "Gracias por tu mensaje. Te responderé en cuanto esté disponible.",
     val replyWithFallbackOnError: Boolean = true
 ) {
-    /**
-     * Construye el System Prompt final combinando contexto del usuario,
-     * estilo de respuesta seleccionado e instrucciones personalizadas.
-     */
     fun buildEffectiveSystemPrompt(): String {
         val parts = mutableListOf<String>()
         if (userContext.isNotBlank()) {
-            parts.add("Contexto sobre el usuario que representas:\n${userContext.trim()}")
+            parts.add("Contexto sobre el usuario que representas:\n" + userContext.trim())
         }
         parts.add("Estilo de respuesta (${responseStyle.title}): ${responseStyle.directive}")
         if (customInstructions.isNotBlank()) {
-            parts.add("Instrucciones personalizadas y voz:\n${customInstructions.trim()}")
+            parts.add("Instrucciones personalizadas y voz:\n" + customInstructions.trim())
         }
         parts.add("Responde siempre en el mismo idioma del mensaje recibido y sin inventar datos que no se hayan indicado.")
         return parts.joinToString("\n\n")
@@ -177,6 +180,8 @@ data class ScheduleConfig(
 
 data class AppSettings(
     val masterEnabled: Boolean = false,
+    val hasSeenWelcome: Boolean = false,
+    val accentTheme: AccentTheme = AccentTheme.CYAN,
     val enabledChannels: Set<String> = setOf(
         "com.whatsapp",
         "com.whatsapp.w4b",
@@ -184,10 +189,8 @@ data class AppSettings(
         "com.instagram.android"
     ),
     val ignoreGroups: Boolean = true,
-    // Audiencia estilo WhatsApp
     val audienceMode: AudienceMode = AudienceMode.EVERYONE,
     val excludedContacts: Set<String> = emptySet(),
-    // Cooldown global y por contactos específicos
     val cooldownSeconds: Int = 60,
     val cooldownMode: CooldownMode = CooldownMode.EVERYONE,
     val cooldownContacts: Set<String> = emptySet(),

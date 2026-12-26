@@ -64,9 +64,7 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         }
 
         val engine = (application as? AutoReplyApplication)?.container?.engine ?: return
-        scope.launch {
-            engine.processIncoming(incoming, channelAdapter)
-        }
+        scope.launch { engine.processIncoming(incoming, channelAdapter) }
     }
 
     private fun findReplyAction(notification: Notification): Notification.Action? {

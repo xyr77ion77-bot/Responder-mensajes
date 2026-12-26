@@ -30,7 +30,7 @@ class PhoneContactsAdapter(private val context: Context) : ContactsPort {
                 projection,
                 null,
                 null,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
                 val nameIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
@@ -39,8 +39,9 @@ class PhoneContactsAdapter(private val context: Context) : ContactsPort {
                     val id = cursor.getString(idIdx).orEmpty()
                     val name = cursor.getString(nameIdx)?.trim().orEmpty()
                     val phone = cursor.getString(phoneIdx)?.trim().orEmpty()
-                    if (name.isNotBlank() && !result.containsKey(name.lowercase())) {
-                        result[name.lowercase()] = ContactInfo(id = id, displayName = name, phoneNumber = phone)
+                    val key = name.lowercase()
+                    if (name.isNotBlank() && !result.containsKey(key)) {
+                        result[key] = ContactInfo(id = id, displayName = name, phoneNumber = phone)
                     }
                 }
             }

@@ -24,9 +24,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Núcleo universal (Arquitectura Hexagonal) sin dependencias de Android.
- */
 class AutoReplyEngine(
     private val storage: StorageAdapter,
     private val logger: LoggerPort,
@@ -60,7 +57,7 @@ class AutoReplyEngine(
                 LogLevel.SKIPPED,
                 message.channelId,
                 message.senderName,
-                "Excluido por regla de audiencia (${settings.audienceMode.label})"
+                "Excluido por audiencia (${settings.audienceMode.label})"
             )
             return null
         }
@@ -72,7 +69,6 @@ class AutoReplyEngine(
 
         val conversationKey = "${message.channelId}::${message.conversationId}"
 
-        // Protección contra bucles infinitos
         val previousOwnText = lastSentTexts[conversationKey]
         if (previousOwnText != null && previousOwnText.equals(message.text.trim(), ignoreCase = true)) {
             return null
@@ -80,7 +76,6 @@ class AutoReplyEngine(
 
         val matchedRule = findMatchingRule(message, settings.rules) ?: return null
 
-        // Evaluación de cooldown (global, por audiencia o personalizado por contacto)
         val cooldownSec = resolveCooldownSeconds(
             senderName = message.senderName,
             isSavedContact = isSavedContact,
@@ -164,16 +159,13 @@ class AutoReplyEngine(
         settings: AppSettings,
         matchedRule: ReplyRule
     ): Int {
-        // 1) Cooldown específico de la regla si existe
         matchedRule.overrideCooldownSeconds?.let { return it.coerceAtLeast(0) }
 
-        // 2) Cooldown personalizado por contacto
         val norm = senderName.trim().lowercase()
         settings.perContactCooldownSeconds.entries
             .firstOrNull { it.key.trim().lowercase() == norm }
             ?.let { return it.value.coerceAtLeast(0) }
 
-        // 3) Audiencia de cooldown estilo WhatsApp
         val inList = settings.cooldownContacts.any { it.trim().lowercase() == norm }
         val applies = when (settings.cooldownMode) {
             CooldownMode.EVERYONE -> true

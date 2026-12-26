@@ -11,11 +11,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.universal.autoreply.R
 import com.universal.autoreply.core.model.AppSettings
 import com.universal.autoreply.ui.MainActivity
 
 object ActiveStatusNotification {
-    const val CHANNEL_ID = "autoreply_active_status"
+    const val CHANNEL_ID = "nexobot_active_status"
     const val NOTIFICATION_ID = 1001
     const val ACTION_PAUSE = "com.universal.autoreply.ACTION_PAUSE"
 
@@ -23,10 +24,10 @@ object ActiveStatusNotification {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Estado activo del autorespondedor",
+            "Estado activo de NexoBot",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Muestra si Universal AutoReply está activo escuchando mensajes."
+            description = "Muestra si NexoBot está activo escuchando mensajes."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -72,8 +73,8 @@ object ActiveStatusNotification {
         val subtitle = "Escuchando ${settings.enabledChannels.size} canales • ${settings.audienceMode.label}$aiTag"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_email)
-            .setContentTitle("Universal AutoReply está activo")
+            .setSmallIcon(R.drawable.ic_nexobot_mono)
+            .setContentTitle("NexoBot está activo")
             .setContentText(subtitle)
             .setOngoing(true)
             .setSilent(true)
@@ -82,8 +83,6 @@ object ActiveStatusNotification {
             .addAction(android.R.drawable.ic_media_pause, "Pausar", pausePending)
             .build()
 
-        runCatching {
-            nm.notify(NOTIFICATION_ID, notification)
-        }
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
     }
 }
