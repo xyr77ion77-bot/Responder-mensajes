@@ -157,18 +157,14 @@ data class AIConfig(
     fun buildEffectiveSystemPrompt(): String {
         val parts = mutableListOf<String>()
         if (userContext.isNotBlank()) {
-            parts.add("Contexto sobre el usuario que representas:
-${userContext.trim()}")
+            parts.add("Contexto sobre el usuario que representas:\n${userContext.trim()}")
         }
         parts.add("Estilo de respuesta (${responseStyle.title}): ${responseStyle.directive}")
         if (customInstructions.isNotBlank()) {
-            parts.add("Instrucciones personalizadas y voz:
-${customInstructions.trim()}")
+            parts.add("Instrucciones personalizadas y voz:\n${customInstructions.trim()}")
         }
         parts.add("Responde siempre en el mismo idioma del mensaje recibido y sin inventar datos que no se hayan indicado.")
-        return parts.joinToString("
-
-")
+        return parts.joinToString("\n\n")
     }
 }
 

@@ -1166,8 +1166,7 @@ private fun AISettingsScreen(
             onValueChange = { value ->
                 if (value.length <= 4000) vm.updateAIConfig { it.copy(customInstructions = value) }
             },
-            placeholder = { Text("VOZ
-Habla cercano y natural, evita frases robóticas, no prometas precios...") },
+            placeholder = { Text("VOZ\nHabla cercano y natural, evita frases robóticas, no prometas precios...") },
             minLines = 5,
             supportingText = {
                 Text(
