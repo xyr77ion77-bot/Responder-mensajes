@@ -225,7 +225,7 @@ private fun WelcomeScreen(onStart: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             AnimatedNexoBotLogo(
-                lineColor = MaterialTheme.colorScheme.onSurface,
+                lineColor = Color(0xFF0A0A0A),
                 fillColor = DiscordColors.Blurple,
                 replayOnTap = false,
                 modifier = Modifier.size(260.dp)
@@ -545,7 +545,7 @@ private fun HomeScreen(
             contentAlignment = Alignment.Center
         ) {
             AnimatedNexoBotLogo(
-                lineColor = MaterialTheme.colorScheme.onSurface,
+                lineColor = Color(0xFF0A0A0A),
                 fillColor = DiscordColors.Blurple,
                 modifier = Modifier.size(130.dp)
             )
@@ -1553,7 +1553,7 @@ private fun AboutScreen() {
     ) {
         Spacer(Modifier.height(16.dp))
         AnimatedNexoBotLogo(
-            lineColor = MaterialTheme.colorScheme.onSurface,
+            lineColor = Color(0xFF0A0A0A),
             fillColor = DiscordColors.Blurple,
             modifier = Modifier.size(160.dp)
         )
