@@ -33,6 +33,12 @@ data class ContactInfo(
     val phoneNumber: String = ""
 )
 
+enum class ThemeMode(val label: String) {
+    DARK("Oscuro"),
+    LIGHT("Claro"),
+    SYSTEM("Sistema")
+}
+
 enum class AccentTheme(val label: String, val hex: Long) {
     CYAN("Cian Nexo", 0xFF00E5D1),
     BLURPLE("Blurple", 0xFF5865F2),
@@ -181,7 +187,8 @@ data class ScheduleConfig(
 data class AppSettings(
     val masterEnabled: Boolean = false,
     val hasSeenWelcome: Boolean = false,
-    val accentTheme: AccentTheme = AccentTheme.CYAN,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val accentTheme: AccentTheme = AccentTheme.EMERALD,
     val enabledChannels: Set<String> = setOf(
         "com.whatsapp",
         "com.whatsapp.w4b",

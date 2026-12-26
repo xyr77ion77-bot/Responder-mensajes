@@ -12,8 +12,8 @@ android {
         applicationId = "com.universal.autoreply"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 5
+        versionName = "5.0.0"
     }
 
     buildTypes {

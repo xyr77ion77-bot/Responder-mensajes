@@ -10,6 +10,7 @@ import com.universal.autoreply.core.model.AIResult
 import com.universal.autoreply.core.model.AppSettings
 import com.universal.autoreply.core.model.ContactInfo
 import com.universal.autoreply.core.model.LogEntry
+import com.universal.autoreply.core.engine.SimulationResult
 import com.universal.autoreply.core.model.ReplyRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +124,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 is AIResult.Error -> "Error: ${res.message}"
             }
             _isTestingAI.value = false
+        }
+    }
+
+    private val _simResult = MutableStateFlow<SimulationResult?>(null)
+    val simResult: StateFlow<SimulationResult?> = _simResult.asStateFlow()
+
+    private val _isSimulating = MutableStateFlow(false)
+    val isSimulating: StateFlow<Boolean> = _isSimulating.asStateFlow()
+
+    fun runSimulation(sender: String, text: String, isGroup: Boolean, channelId: String) {
+        viewModelScope.launch {
+            _isSimulating.value = true
+            _simResult.value = container.engine.simulate(sender, text, isGroup, channelId)
+            _isSimulating.value = false
         }
     }
 

@@ -7,24 +7,32 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.universal.autoreply.core.model.AccentTheme
+import com.universal.autoreply.core.model.ThemeMode
 
 object DiscordColors {
     val RailDark = Color(0xFF1E1F22)
     val SidebarDark = Color(0xFF2B2D31)
     val ChatDark = Color(0xFF313338)
+    val UserPanelDark = Color(0xFF232428)
     val DividerDark = Color(0xFF3F4147)
     val TextPrimary = Color(0xFFF2F3F5)
-    val TextMuted = Color(0xFFB5BAC1)
+    val TextMuted = Color(0xFF949BA4)
     val OnlineGreen = Color(0xFF23A55A)
-    val DangerRed = Color(0xFFDA373C)
+    val IdleYellow = Color(0xFFF0B232)
+    val DangerRed = Color(0xFFF23F43)
 }
 
 @Composable
 fun NexoBotTheme(
-    accent: AccentTheme = AccentTheme.CYAN,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.DARK,
+    accent: AccentTheme = AccentTheme.EMERALD,
     content: @Composable () -> Unit
 ) {
+    val darkTheme = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
     val accentColor = Color(accent.hex)
 
     val scheme = if (darkTheme) {
@@ -34,10 +42,10 @@ fun NexoBotTheme(
             primaryContainer = DiscordColors.ChatDark,
             onPrimaryContainer = accentColor,
             secondary = accentColor,
-            background = DiscordColors.RailDark,
+            background = DiscordColors.ChatDark,
             surface = DiscordColors.SidebarDark,
-            surfaceVariant = DiscordColors.ChatDark,
-            onBackground = DiscordColors.TextPrimary,
+            surfaceVariant = DiscordColors.RailDark,
+            onBackground = Color(0xFFDBDEE1),
             onSurface = DiscordColors.TextPrimary,
             onSurfaceVariant = DiscordColors.TextMuted,
             outline = DiscordColors.DividerDark,
@@ -50,12 +58,12 @@ fun NexoBotTheme(
             primaryContainer = Color(0xFFE3E5E8),
             onPrimaryContainer = Color(0xFF060607),
             secondary = accentColor,
-            background = Color(0xFFF2F3F5),
-            surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFEBEDEF),
-            onBackground = Color(0xFF1E1F22),
-            onSurface = Color(0xFF1E1F22),
-            onSurfaceVariant = Color(0xFF4E5058),
+            background = Color(0xFFFFFFFF),
+            surface = Color(0xFFF2F3F5),
+            surfaceVariant = Color(0xFFE3E5E8),
+            onBackground = Color(0xFF313338),
+            onSurface = Color(0xFF060607),
+            onSurfaceVariant = Color(0xFF5C5E66),
             outline = Color(0xFFD1D5DB),
             outlineVariant = Color(0xFFE5E7EB)
         )

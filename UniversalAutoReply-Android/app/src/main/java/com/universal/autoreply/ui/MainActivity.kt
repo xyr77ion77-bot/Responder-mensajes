@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -18,12 +19,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,14 +43,22 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,11 +68,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -86,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -102,6 +111,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.universal.autoreply.AutoReplyApplication
 import com.universal.autoreply.R
 import com.universal.autoreply.adapters.channel.android.AutoReplyNotificationListener
+import com.universal.autoreply.core.engine.SimulationResult
 import com.universal.autoreply.core.model.AIProviderPreset
 import com.universal.autoreply.core.model.AIResponseStyle
 import com.universal.autoreply.core.model.AccentTheme
@@ -114,31 +124,24 @@ import com.universal.autoreply.core.model.LogEntry
 import com.universal.autoreply.core.model.LogLevel
 import com.universal.autoreply.core.model.MatchType
 import com.universal.autoreply.core.model.ReplyRule
+import com.universal.autoreply.core.model.ThemeMode
+import com.universal.autoreply.ui.components.AnimatedNexoBotLogo
 import com.universal.autoreply.ui.theme.DiscordColors
 import com.universal.autoreply.ui.theme.NexoBotTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val container = (application as AutoReplyApplication).container
-        setContent {
-            val vm: MainViewModel = viewModel(factory = MainViewModel.factory(container))
-            val settings by vm.settings.collectAsState()
-            NexoBotTheme(accent = settings.accentTheme) {
-                if (!settings.hasSeenWelcome) {
-                    WelcomeScreen(
-                        accent = settings.accentTheme,
-                        onStart = { vm.completeWelcome() }
-                    )
-                } else {
-                    NexoBotMainScaffold(vm, settings)
-                }
-            }
-        }
-    }
+private enum class NavSection(val title: String, val icon: ImageVector) {
+    HOME("# inicio", Icons.Default.Home),
+    CHATS("# chats", Icons.Default.Contacts),
+    RULES("# reglas", Icons.Default.Rule),
+    AI("# ia", Icons.Default.AutoAwesome),
+    SIMULATOR("# simulador", Icons.Default.BugReport),
+    LOGS("# registro", Icons.Default.ListAlt),
+    SETTINGS("# configuraciones", Icons.Default.Settings),
+    HELP("# ayuda", Icons.Default.HelpOutline),
+    ABOUT("# acerca-de", Icons.Default.Info)
 }
 
 private val KNOWN_APPS = listOf(
@@ -150,22 +153,36 @@ private val KNOWN_APPS = listOf(
     "org.thoughtcrime.securesms" to "Signal"
 )
 
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val container = (application as AutoReplyApplication).container
+        setContent {
+            val vm: MainViewModel = viewModel(factory = MainViewModel.factory(container))
+            val settings by vm.settings.collectAsState()
+            NexoBotTheme(themeMode = settings.themeMode, accent = settings.accentTheme) {
+                if (!settings.hasSeenWelcome) {
+                    WelcomeScreen(
+                        accent = settings.accentTheme,
+                        onStart = { vm.completeWelcome() }
+                    )
+                } else {
+                    DiscordShell(vm, settings)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NexoBotBrandIcon(
     size: Dp,
-    tintWithPrimary: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    val isDark = isSystemInDarkTheme()
-    val resId = when {
-        tintWithPrimary -> R.drawable.ic_nexobot_mono
-        isDark -> R.drawable.ic_nexobot_cyan
-        else -> R.drawable.ic_nexobot_dark
-    }
     Image(
-        painter = painterResource(resId),
+        painter = painterResource(R.drawable.ic_nexobot_mono),
         contentDescription = "NexoBot",
-        colorFilter = if (tintWithPrimary) ColorFilter.tint(accentColor) else null,
+        colorFilter = ColorFilter.tint(accentColor),
         modifier = Modifier.size(size)
     )
 }
@@ -175,7 +192,7 @@ private fun WelcomeScreen(accent: AccentTheme, onStart: () -> Unit) {
     val accentColor = Color(accent.hex)
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(
             modifier = Modifier
@@ -184,24 +201,20 @@ private fun WelcomeScreen(accent: AccentTheme, onStart: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(120.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(MaterialTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center
-            ) {
-                NexoBotBrandIcon(size = 82.dp, tintWithPrimary = true, accentColor = accentColor)
-            }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                text = "NexoBot",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold
+            AnimatedNexoBotLogo(
+                lineColor = MaterialTheme.colorScheme.onSurface,
+                fillColor = accentColor,
+                modifier = Modifier.size(240.dp)
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
-                text = "Autorespondedor universal con IA, filtros estilo WhatsApp y control total de tu voz.",
+                text = "NEXOBOT",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Conectando tus canales con tu voz en IA",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -209,11 +222,11 @@ private fun WelcomeScreen(accent: AccentTheme, onStart: () -> Unit) {
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = onStart,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(48.dp)
             ) {
                 Text("Entrar a NexoBot", fontWeight = FontWeight.Bold, color = Color(0xFF111214))
             }
@@ -222,25 +235,101 @@ private fun WelcomeScreen(accent: AccentTheme, onStart: () -> Unit) {
 }
 
 @Composable
-private fun NexoBotMainScaffold(vm: MainViewModel, settings: AppSettings) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+private fun DiscordShell(vm: MainViewModel, settings: AppSettings) {
+    var activeSection by remember { mutableStateOf(NavSection.HOME) }
     val logs by vm.logs.collectAsState()
     val phoneContacts by vm.phoneContacts.collectAsState()
     val isLoadingContacts by vm.isLoadingContacts.collectAsState()
     val testStatus by vm.testStatus.collectAsState()
     val isTesting by vm.isTestingAI.collectAsState()
+    val simResult by vm.simResult.collectAsState()
+    val isSimulating by vm.isSimulating.collectAsState()
 
-    val channelTitle = when (selectedTab) {
-        0 -> "# inicio"
-        1 -> "# contactos"
-        2 -> "# reglas"
-        3 -> "# ia"
-        else -> "# registro"
-    }
+    val accentColor = Color(settings.accentTheme.hex)
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
+    Row(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Rail lateral izquierdo estilo Discord
+        Column(
+            modifier = Modifier
+                .width(62.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)
+            ) {
+                // Botón principal NexoBot
+                RailIconButton(
+                    selected = activeSection == NavSection.HOME,
+                    accent = accentColor,
+                    onClick = { activeSection = NavSection.HOME }
+                ) {
+                    NexoBotBrandIcon(
+                        size = 26.dp,
+                        accentColor = if (activeSection == NavSection.HOME) Color(0xFF111214) else accentColor
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.width(30.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                )
+
+                listOf(
+                    NavSection.CHATS,
+                    NavSection.RULES,
+                    NavSection.AI,
+                    NavSection.SIMULATOR,
+                    NavSection.LOGS
+                ).forEach { section ->
+                    RailIconButton(
+                        selected = activeSection == section,
+                        accent = accentColor,
+                        onClick = { activeSection = section }
+                    ) {
+                        Icon(
+                            imageVector = section.icon,
+                            contentDescription = section.title,
+                            tint = if (activeSection == section) Color(0xFF111214) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.width(30.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                )
+                listOf(NavSection.SETTINGS, NavSection.HELP, NavSection.ABOUT).forEach { section ->
+                    RailIconButton(
+                        selected = activeSection == section,
+                        accent = accentColor,
+                        onClick = { activeSection = section }
+                    ) {
+                        Icon(
+                            imageVector = section.icon,
+                            contentDescription = section.title,
+                            tint = if (activeSection == section) Color(0xFF111214) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Columna principal: cabecera + contenido + panel inferior de usuario estilo Discord
+        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            // Cabecera tipo canal de Discord
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 2.dp
@@ -248,89 +337,138 @@ private fun NexoBotMainScaffold(vm: MainViewModel, settings: AppSettings) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .height(52.dp)
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        NexoBotBrandIcon(size = 28.dp, tintWithPrimary = true)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(channelTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (settings.masterEnabled) DiscordColors.OnlineGreen
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    if (settings.masterEnabled) "NexoBot en línea" else "En pausa",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    Switch(
-                        checked = settings.masterEnabled,
-                        onCheckedChange = { enabled -> vm.updateSettings { it.copy(masterEnabled = enabled) } }
+                    Text(
+                        text = activeSection.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (settings.masterEnabled) DiscordColors.OnlineGreen
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (settings.masterEnabled) "En línea" else "En pausa",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = "Inicio") },
-                    label = { Text("Inicio") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Contacts, contentDescription = "Contactos") },
-                    label = { Text("Chats") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Rule, contentDescription = "Reglas") },
-                    label = { Text("Reglas") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "IA") },
-                    label = { Text("IA") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.ListAlt, contentDescription = "Registro") },
-                    label = { Text("Logs") }
-                )
+
+            // Contenido de la sección activa
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (activeSection) {
+                    NavSection.HOME -> HomeScreen(settings, vm, onNavigate = { activeSection = it })
+                    NavSection.CHATS -> ContactsChatsScreen(settings, phoneContacts, isLoadingContacts, vm)
+                    NavSection.RULES -> RulesScreen(settings, vm)
+                    NavSection.AI -> AISettingsScreen(settings, testStatus, isTesting, vm)
+                    NavSection.SIMULATOR -> SimulatorScreen(settings, simResult, isSimulating, vm)
+                    NavSection.LOGS -> LogsScreen(logs, vm)
+                    NavSection.SETTINGS -> SettingsScreen(settings, vm)
+                    NavSection.HELP -> HelpScreen()
+                    NavSection.ABOUT -> AboutScreen(settings)
+                }
+            }
+
+            // Panel inferior de usuario estilo Discord (#232428)
+            Surface(
+                color = if (settings.themeMode == ThemeMode.LIGHT) MaterialTheme.colorScheme.surfaceVariant else DiscordColors.UserPanelDark
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(accentColor.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            NexoBotBrandIcon(size = 20.dp, accentColor = accentColor)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (settings.masterEnabled) DiscordColors.OnlineGreen
+                                    else DiscordColors.IdleYellow
+                                )
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("NexoBot", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (settings.masterEnabled) "Escuchando ${settings.enabledChannels.size} apps" else "Pausado",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { vm.updateSettings { it.copy(masterEnabled = !it.masterEnabled) } }) {
+                        Icon(
+                            imageVector = if (settings.masterEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Pausar o activar",
+                            tint = if (settings.masterEnabled) DiscordColors.OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { activeSection = NavSection.SETTINGS }) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Configuraciones",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
-    ) { padding ->
-        Column(
+    }
+}
+
+@Composable
+private fun RailIconButton(
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
+                .width(4.dp)
+                .height(if (selected) 34.dp else 0.dp)
+                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                .background(MaterialTheme.colorScheme.onSurface)
+        )
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(if (selected) 14.dp else 22.dp))
+                .background(if (selected) accent else MaterialTheme.colorScheme.surface)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
         ) {
-            when (selectedTab) {
-                0 -> HomeScreen(settings, vm, onOpenContactsTab = { selectedTab = 1 })
-                1 -> ContactsChatsScreen(settings, phoneContacts, isLoadingContacts, vm)
-                2 -> RulesScreen(settings, vm)
-                3 -> AISettingsScreen(settings, testStatus, isTesting, vm)
-                4 -> LogsScreen(logs, vm)
-            }
+            content()
         }
+        Spacer(Modifier.width(8.dp))
     }
 }
 
@@ -338,7 +476,7 @@ private fun NexoBotMainScaffold(vm: MainViewModel, settings: AppSettings) {
 private fun DiscordCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         content()
@@ -349,90 +487,104 @@ private fun DiscordCard(modifier: Modifier = Modifier, content: @Composable () -
 private fun HomeScreen(
     settings: AppSettings,
     vm: MainViewModel,
-    onOpenContactsTab: () -> Unit
+    onNavigate: (NavSection) -> Unit
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val hasListenerPermission = isNotificationListenerEnabled(context)
-    var hasNotifPerm by remember { mutableStateOf(hasPostNotificationsPermission(context)) }
-    var customPkg by remember { mutableStateOf("") }
-    var showImportDialog by remember { mutableStateOf(false) }
+    val hasListener = isNotificationListenerEnabled(context)
+    val hasNotif = hasPostNotificationsPermission(context)
+    val ignoringBattery = isIgnoringBatteryOptimizations(context)
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasNotifPerm = granted
-        if (granted) vm.updateSettings { it }
-    }
+    ) { granted -> if (granted) vm.updateSettings { it } }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!hasListenerPermission) {
+        // Alertas rápidas de salud del servicio
+        if (!hasListener) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DiscordColors.DangerRed.copy(alpha = 0.2f)),
                 border = BorderStroke(1.dp, DiscordColors.DangerRed),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Permiso de lectura requerido", fontWeight = FontWeight.Bold)
-                    Text("Activa el acceso a notificaciones para que NexoBot pueda detectar y responder mensajes.")
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Falta permiso de lectura de notificaciones", fontWeight = FontWeight.Bold)
+                    Text("Sin este permiso NexoBot no puede ver ni responder mensajes.", style = MaterialTheme.typography.bodySmall)
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.DangerRed),
                         onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    ) { Text("Abrir ajustes", color = Color.White) }
+                    ) { Text("Activar ahora", color = Color.White) }
                 }
             }
         }
 
-        if (!hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!ignoringBattery) {
             DiscordCard {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Notificación de estado activo", fontWeight = FontWeight.SemiBold)
-                        Text("Muestra si NexoBot está corriendo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Optimización de batería", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Desactívala para que Android no cierre NexoBot.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Button(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }
+                    }) { Text("Ajustar") }
+                }
+            }
+        }
+
+        if (!hasNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            DiscordCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Notificación de estado", fontWeight = FontWeight.SemiBold)
+                        Text("Permite ver si NexoBot está activo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                         Text("Permitir")
                     }
                 }
             }
         }
 
-        // Selector de tonalidad del ícono y tema (usando el ícono verde/monocromo)
+        // Tarjeta de resumen rápido
         DiscordCard {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Color del tema e ícono", fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AccentTheme.entries.forEach { theme ->
-                        FilterChip(
-                            selected = settings.accentTheme == theme,
-                            onClick = { vm.updateSettings { it.copy(accentTheme = theme) } },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(theme.hex))
-                                )
-                            },
-                            label = { Text(theme.label) }
-                        )
-                    }
+                Text("Estado rápido", fontWeight = FontWeight.Bold)
+                Text("Audiencia: ${settings.audienceMode.label}", style = MaterialTheme.typography.bodySmall)
+                Text("Reglas activas: ${settings.rules.count { it.enabled }} / ${settings.rules.size}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "IA: ${if (settings.aiConfig.enabled) "${settings.aiConfig.provider.displayName} (${settings.aiConfig.model})" else "Desactivada"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { onNavigate(NavSection.SIMULATOR) }
+                    ) { Text("Probar bot") }
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = { onNavigate(NavSection.CHATS) }
+                    ) { Text("Ver chats") }
                 }
             }
         }
@@ -453,50 +605,7 @@ private fun HomeScreen(
                             selected = settings.audienceMode == mode,
                             onClick = { vm.updateSettings { it.copy(audienceMode = mode) } }
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(mode.label, fontWeight = FontWeight.Medium)
-                            Text(mode.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onOpenContactsTab
-                ) {
-                    Icon(Icons.Default.Contacts, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                    Text("Abrir pestaña Chats (${settings.excludedContacts.size} excluidos)")
-                }
-            }
-        }
-
-        // Cooldown global y por audiencia
-        DiscordCard {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Cooldown (espera entre respuestas)", fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = settings.cooldownSeconds.toString(),
-                    onValueChange = { raw ->
-                        val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 0
-                        vm.updateSettings { it.copy(cooldownSeconds = parsed) }
-                    },
-                    label = { Text("Tiempo global (segundos)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                CooldownMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { vm.updateSettings { it.copy(cooldownMode = mode) } }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = settings.cooldownMode == mode,
-                            onClick = { vm.updateSettings { it.copy(cooldownMode = mode) } }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column {
                             Text(mode.label, fontWeight = FontWeight.Medium)
                             Text(mode.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -507,7 +616,7 @@ private fun HomeScreen(
 
         // Canales
         DiscordCard {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Canales activos", fontWeight = FontWeight.Bold)
                 KNOWN_APPS.forEach { (pkg, label) ->
                     Row(
@@ -522,123 +631,8 @@ private fun HomeScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = customPkg,
-                        onValueChange = { customPkg = it },
-                        label = { Text("Paquete personalizado") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = {
-                        val cleaned = customPkg.trim()
-                        if (cleaned.isNotEmpty()) {
-                            vm.updateSettings { it.copy(enabledChannels = it.enabledChannels + cleaned) }
-                            customPkg = ""
-                        }
-                    }) { Text("Añadir") }
-                }
             }
         }
-
-        // Grupos y horario
-        DiscordCard {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Ignorar grupos")
-                    Switch(
-                        checked = settings.ignoreGroups,
-                        onCheckedChange = { ignore -> vm.updateSettings { it.copy(ignoreGroups = ignore) } }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Horario activo")
-                    Switch(
-                        checked = settings.schedule.enabled,
-                        onCheckedChange = { enabled ->
-                            vm.updateSettings { it.copy(schedule = it.schedule.copy(enabled = enabled)) }
-                        }
-                    )
-                }
-                if (settings.schedule.enabled) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = settings.schedule.startHour.toString(),
-                            onValueChange = { raw ->
-                                val h = raw.filter(Char::isDigit).toIntOrNull()?.coerceIn(0, 23) ?: 9
-                                vm.updateSettings { it.copy(schedule = it.schedule.copy(startHour = h)) }
-                            },
-                            label = { Text("Inicio (0-23)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = settings.schedule.endHour.toString(),
-                            onValueChange = { raw ->
-                                val h = raw.filter(Char::isDigit).toIntOrNull()?.coerceIn(0, 23) ?: 20
-                                vm.updateSettings { it.copy(schedule = it.schedule.copy(endHour = h)) }
-                            },
-                            label = { Text("Fin (0-23)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    clipboard.setText(AnnotatedString(vm.exportConfigJson(includeApiKey = false)))
-                    Toast.makeText(context, "JSON copiado", Toast.LENGTH_SHORT).show()
-                }
-            ) { Text("Exportar JSON") }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { showImportDialog = true }
-            ) { Text("Importar JSON") }
-        }
-    }
-
-    if (showImportDialog) {
-        var jsonInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Importar JSON") },
-            text = {
-                OutlinedTextField(
-                    value = jsonInput,
-                    onValueChange = { jsonInput = it },
-                    label = { Text("Pega el JSON aquí") },
-                    minLines = 5,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val ok = vm.importConfigJson(jsonInput)
-                    Toast.makeText(context, if (ok) "Importado" else "JSON inválido", Toast.LENGTH_SHORT).show()
-                    if (ok) showImportDialog = false
-                }) { Text("Importar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) { Text("Cancelar") }
-            }
-        )
     }
 }
 
@@ -651,9 +645,8 @@ private fun ContactsChatsScreen(
 ) {
     var hasPerm by remember { mutableStateOf(vm.hasContactsPermission()) }
     var searchQuery by remember { mutableStateOf("") }
-    // 0 = Excluidos de respuesta, 1 = Lista de cooldown
-    var targetListMode by remember { mutableIntStateOf(0) }
-    var manualName by remember { mutableStateOf("") }
+    var targetListMode by remember { mutableIntStateOf(0) } // 0=Excluidos, 1=Cooldown
+    var editingCooldownContact by remember { mutableStateOf<String?>(null) }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -683,10 +676,8 @@ private fun ContactsChatsScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -701,7 +692,6 @@ private fun ContactsChatsScreen(
             )
         }
 
-        // Lupa de búsqueda + Selec. Todo + Recargar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -711,9 +701,7 @@ private fun ContactsChatsScreen(
                 IconButton(onClick = {
                     if (hasPerm) vm.refreshContacts(force = true)
                     else launcher.launch(Manifest.permission.READ_CONTACTS)
-                }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Recargar")
-                }
+                }) { Icon(Icons.Default.Refresh, contentDescription = "Recargar") }
             },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
@@ -734,8 +722,8 @@ private fun ContactsChatsScreen(
                 filtered.all { c -> activeSet.any { it.equals(c.displayName, ignoreCase = true) } }
             TextButton(onClick = {
                 if (allVisibleSelected) {
-                    val visibleLower = filtered.map { it.displayName.lowercase() }.toSet()
-                    updateActiveSet(activeSet.filterNot { it.lowercase() in visibleLower }.toSet())
+                    val lower = filtered.map { it.displayName.lowercase() }.toSet()
+                    updateActiveSet(activeSet.filterNot { it.lowercase() in lower }.toSet())
                 } else {
                     updateActiveSet(activeSet + filtered.map { it.displayName })
                 }
@@ -747,13 +735,9 @@ private fun ContactsChatsScreen(
 
         if (!hasPerm) {
             DiscordCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Conecta tus contactos", fontWeight = FontWeight.Bold)
-                    Text(
-                        "Concede acceso a la agenda para buscar y marcar chats rápidamente.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Concede acceso a la agenda para buscar y marcar chats.", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { launcher.launch(Manifest.permission.READ_CONTACTS) }) {
                         Text("Conectar agenda")
                     }
@@ -764,83 +748,174 @@ private fun ContactsChatsScreen(
                 CircularProgressIndicator()
             }
         } else {
-            if (phoneContacts.isEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = manualName,
-                        onValueChange = { manualName = it },
-                        label = { Text("Añadir nombre manual") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = {
-                        val clean = manualName.trim()
-                        if (clean.isNotEmpty()) {
-                            updateActiveSet(activeSet + clean)
-                            manualName = ""
-                        }
-                    }) { Text("Añadir") }
-                }
-            }
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = { "${it.id}_${it.displayName}" }) { contact ->
                     val isChecked = activeSet.any { it.equals(contact.displayName, ignoreCase = true) }
-                    val initials = contact.displayName.take(1).uppercase()
+                    val customCd = settings.perContactCooldownSeconds.entries
+                        .firstOrNull { it.key.equals(contact.displayName, ignoreCase = true) }?.value
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val next = if (isChecked) {
-                                    activeSet.filterNot { it.equals(contact.displayName, ignoreCase = true) }.toSet()
-                                } else {
-                                    activeSet + contact.displayName
-                                }
-                                updateActiveSet(next)
-                            }
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            val next = if (isChecked) {
+                                activeSet.filterNot { it.equals(contact.displayName, ignoreCase = true) }.toSet()
+                            } else activeSet + contact.displayName
+                            updateActiveSet(next)
+                        }
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(initials, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(contact.displayName.take(1).uppercase(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             }
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(contact.displayName, fontWeight = FontWeight.Medium)
-                                if (contact.phoneNumber.isNotBlank()) {
-                                    Text(
-                                        contact.phoneNumber,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                val sub = buildList {
+                                    if (contact.phoneNumber.isNotBlank()) add(contact.phoneNumber)
+                                    if (customCd != null) add("Cooldown: ${customCd}s")
+                                }.joinToString(" • ")
+                                if (sub.isNotBlank()) {
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                            }
+                            IconButton(onClick = { editingCooldownContact = contact.displayName }) {
+                                Icon(Icons.Default.Timer, contentDescription = "Cooldown individual")
                             }
                             Checkbox(
                                 checked = isChecked,
                                 onCheckedChange = {
                                     val next = if (isChecked) {
                                         activeSet.filterNot { it.equals(contact.displayName, ignoreCase = true) }.toSet()
-                                    } else {
-                                        activeSet + contact.displayName
-                                    }
+                                    } else activeSet + contact.displayName
                                     updateActiveSet(next)
                                 }
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    editingCooldownContact?.let { contactName ->
+        val existing = settings.perContactCooldownSeconds.entries
+            .firstOrNull { it.key.equals(contactName, ignoreCase = true) }?.value
+        var secInput by remember { mutableStateOf(existing?.toString() ?: "") }
+        AlertDialog(
+            onDismissRequest = { editingCooldownContact = null },
+            title = { Text("Cooldown para $contactName") },
+            text = {
+                OutlinedTextField(
+                    value = secInput,
+                    onValueChange = { secInput = it.filter(Char::isDigit) },
+                    label = { Text("Segundos (vacío = usar global)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val sec = secInput.toIntOrNull()
+                    vm.updateSettings { current ->
+                        val next = current.perContactCooldownSeconds.toMutableMap()
+                        if (sec == null) next.remove(contactName) else next[contactName] = sec
+                        current.copy(perContactCooldownSeconds = next)
+                    }
+                    editingCooldownContact = null
+                }) { Text("Guardar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCooldownContact = null }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SimulatorScreen(
+    settings: AppSettings,
+    simResult: SimulationResult?,
+    isSimulating: Boolean,
+    vm: MainViewModel
+) {
+    var sender by remember { mutableStateOf("Carlos") }
+    var text by remember { mutableStateOf("Hola, ¿estás disponible?") }
+    var isGroup by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            "Prueba cómo respondería NexoBot sin necesitar otro teléfono.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = sender,
+                    onValueChange = { sender = it },
+                    label = { Text("Remitente de prueba") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Mensaje entrante") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Simular como grupo")
+                    Switch(checked = isGroup, onCheckedChange = { isGroup = it })
+                }
+                Button(
+                    onClick = {
+                        val channel = settings.enabledChannels.firstOrNull() ?: "com.whatsapp"
+                        vm.runSimulation(sender, text, isGroup, channel)
+                    },
+                    enabled = !isSimulating,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSimulating) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp).padding(end = 8.dp), strokeWidth = 2.dp)
+                    }
+                    Text("Simular respuesta")
+                }
+            }
+        }
+
+        simResult?.let { res ->
+            DiscordCard {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(res.decision, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    if (!res.matchedRuleName.isNullOrBlank()) {
+                        Text("Regla aplicada: ${res.matchedRuleName}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (!res.replyText.isNullOrBlank()) {
+                        Text(res.replyText, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -854,7 +929,7 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
     var isNewRule by remember { mutableStateOf(false) }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         floatingActionButton = {
             FloatingActionButton(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -862,21 +937,16 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
                     isNewRule = true
                     editingRule = ReplyRule(name = "Nueva regla")
                 }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Añadir regla", tint = Color(0xFF111214))
-            }
+            ) { Icon(Icons.Default.Add, contentDescription = "Añadir", tint = Color(0xFF111214)) }
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 Text(
-                    "Prioridad de arriba hacia abajo. Variables: {nombre}, {hora}, {mensaje}.",
+                    "Variables disponibles: {nombre}, {hora}, {mensaje}.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -886,7 +956,7 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
                     isNewRule = false
                     editingRule = rule
                 }) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -894,36 +964,25 @@ private fun RulesScreen(settings: AppSettings, vm: MainViewModel) {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(rule.name, fontWeight = FontWeight.Bold)
-                                val tags = buildList {
-                                    add(rule.matchType.label)
-                                    if (rule.useAI) add("IA") else add("Fija")
-                                    if (rule.chatScope != ChatScope.ALL) add(rule.chatScope.label)
-                                    if (rule.delaySeconds > 0) add("delay ${rule.delaySeconds}s")
-                                }
                                 Text(
-                                    tags.joinToString(" • "),
+                                    "${rule.matchType.label} • ${if (rule.useAI) "IA" else "Fija"}" +
+                                        (if (rule.delaySeconds > 0) " • ${rule.delaySeconds}s" else ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Switch(
                                 checked = rule.enabled,
-                                onCheckedChange = { enabled -> vm.addOrUpdateRule(rule.copy(enabled = enabled)) }
+                                onCheckedChange = { en -> vm.addOrUpdateRule(rule.copy(enabled = en)) }
                             )
                         }
                         if (rule.pattern.isNotBlank()) {
                             Text("Patrón: ${rule.pattern}", style = MaterialTheme.typography.labelSmall)
                         }
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            IconButton(onClick = { vm.moveRule(rule.id, -1) }) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Subir")
-                            }
-                            IconButton(onClick = { vm.moveRule(rule.id, 1) }) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Bajar")
-                            }
-                            IconButton(onClick = { vm.deleteRule(rule.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Eliminar")
-                            }
+                            IconButton(onClick = { vm.moveRule(rule.id, -1) }) { Icon(Icons.Default.ArrowUpward, contentDescription = "Subir") }
+                            IconButton(onClick = { vm.moveRule(rule.id, 1) }) { Icon(Icons.Default.ArrowDownward, contentDescription = "Bajar") }
+                            IconButton(onClick = { vm.deleteRule(rule.id) }) { Icon(Icons.Default.Delete, contentDescription = "Eliminar") }
                         }
                     }
                 }
@@ -958,7 +1017,6 @@ private fun RuleEditorDialog(
     var useAI by remember { mutableStateOf(initialRule.useAI) }
     var caseSensitive by remember { mutableStateOf(initialRule.caseSensitive) }
     var chatScope by remember { mutableStateOf(initialRule.chatScope) }
-    var targetChannel by remember { mutableStateOf(initialRule.targetChannel ?: "") }
     var delaySeconds by remember { mutableStateOf(initialRule.delaySeconds.toString()) }
     var overrideCooldown by remember { mutableStateOf(initialRule.overrideCooldownSeconds?.toString() ?: "") }
 
@@ -970,97 +1028,38 @@ private fun RuleEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MatchType.entries.forEach { type ->
-                        FilterChip(
-                            selected = matchType == type,
-                            onClick = { matchType = type },
-                            label = { Text(type.label) }
-                        )
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MatchType.entries.forEach { t ->
+                        FilterChip(selected = matchType == t, onClick = { matchType = t }, label = { Text(t.label) })
                     }
                 }
                 if (matchType != MatchType.DEFAULT) {
-                    OutlinedTextField(
-                        value = pattern,
-                        onValueChange = { pattern = it },
-                        label = {
-                            Text(
-                                when (matchType) {
-                                    MatchType.KEYWORD, MatchType.CONTAINS_ALL -> "Palabras separadas por comas"
-                                    else -> "Patrón"
-                                }
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    OutlinedTextField(value = pattern, onValueChange = { pattern = it }, label = { Text("Patrón / palabras") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Distinguir mayúsculas")
                         Switch(checked = caseSensitive, onCheckedChange = { caseSensitive = it })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ChatScope.entries.forEach { scope ->
-                        FilterChip(
-                            selected = chatScope == scope,
-                            onClick = { chatScope = scope },
-                            label = { Text(scope.label) }
-                        )
+                    ChatScope.entries.forEach { sc ->
+                        FilterChip(selected = chatScope == sc, onClick = { chatScope = sc }, label = { Text(sc.label) })
                     }
                 }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(selected = targetChannel.isBlank(), onClick = { targetChannel = "" }, label = { Text("Todos") })
-                    KNOWN_APPS.forEach { (pkg, label) ->
-                        FilterChip(selected = targetChannel == pkg, onClick = { targetChannel = pkg }, label = { Text(label) })
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Responder con IA")
                     Switch(checked = useAI, onCheckedChange = { useAI = it })
                 }
                 OutlinedTextField(
                     value = replyText,
                     onValueChange = { replyText = it },
-                    label = { Text(if (useAI) "Respuesta de respaldo" else "Texto ({nombre}, {hora})") },
+                    label = { Text(if (useAI) "Respaldo si falla la IA" else "Respuesta fija") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = delaySeconds,
-                        onValueChange = { delaySeconds = it.filter(Char::isDigit) },
-                        label = { Text("Delay (s)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = overrideCooldown,
-                        onValueChange = { overrideCooldown = it.filter(Char::isDigit) },
-                        label = { Text("Cooldown (opc)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
+                    OutlinedTextField(value = delaySeconds, onValueChange = { delaySeconds = it.filter(Char::isDigit) }, label = { Text("Delay (s)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = overrideCooldown, onValueChange = { overrideCooldown = it.filter(Char::isDigit) }, label = { Text("Cooldown") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                 }
             }
         },
@@ -1075,16 +1074,13 @@ private fun RuleEditorDialog(
                         useAI = useAI,
                         caseSensitive = caseSensitive,
                         chatScope = chatScope,
-                        targetChannel = targetChannel.ifBlank { null },
                         delaySeconds = delaySeconds.toIntOrNull()?.coerceIn(0, 30) ?: 0,
                         overrideCooldownSeconds = overrideCooldown.toIntOrNull()
                     )
                 )
             }) { Text("Guardar") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
 
@@ -1099,196 +1095,76 @@ private fun AISettingsScreen(
     var showKey by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         DiscordCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Habilitar integración con IA", fontWeight = FontWeight.Bold)
-                Switch(
-                    checked = ai.enabled,
-                    onCheckedChange = { enabled -> vm.updateAIConfig { it.copy(enabled = enabled) } }
-                )
+            Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Habilitar IA", fontWeight = FontWeight.Bold)
+                Switch(checked = ai.enabled, onCheckedChange = { en -> vm.updateAIConfig { it.copy(enabled = en) } })
             }
         }
-
-        Text(
-            "¿Qué te gustaría que NexoBot supiera sobre ti?",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("¿Qué debe saber NexoBot sobre ti?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = ai.userContext,
-            onValueChange = { value ->
-                if (value.length <= 500) vm.updateAIConfig { it.copy(userContext = value) }
-            },
-            placeholder = { Text("Ej: Soy diseñador freelance. Atiendo de 9am a 6pm...") },
+            onValueChange = { v -> if (v.length <= 500) vm.updateAIConfig { it.copy(userContext = v) } },
             minLines = 3,
-            supportingText = {
-                Text("${ai.userContext.length}/500", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End)
-            },
+            supportingText = { Text("${ai.userContext.length}/500", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End) },
             modifier = Modifier.fillMaxWidth()
         )
-
-        Text(
-            "¿Cómo te gustaría que respondiera?",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("Estilo de respuesta", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AIResponseStyle.entries.chunked(2).forEach { rowItems ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowItems.forEach { style ->
-                        val isSelected = ai.responseStyle == style
+                    rowItems.forEach { st ->
+                        val sel = ai.responseStyle == st
                         Card(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { vm.updateAIConfig { it.copy(responseStyle = style) } },
+                            modifier = Modifier.weight(1f).clickable { vm.updateAIConfig { it.copy(responseStyle = st) } },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                            border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(style.title, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(2.dp))
-                                Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(st.title, fontWeight = FontWeight.Bold)
+                                Text(st.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
             }
         }
-
-        Text(
-            "Instrucción personalizada: ¿Cómo debería comportarse?",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("Instrucción personalizada (Voz)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = ai.customInstructions,
-            onValueChange = { value ->
-                if (value.length <= 4000) vm.updateAIConfig { it.copy(customInstructions = value) }
-            },
-            placeholder = { Text("VOZ\nHabla cercano y natural, evita frases robóticas...") },
-            minLines = 5,
-            supportingText = {
-                Text("${ai.customInstructions.length}/4000", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End)
-            },
+            onValueChange = { v -> if (v.length <= 4000) vm.updateAIConfig { it.copy(customInstructions = v) } },
+            minLines = 4,
+            supportingText = { Text("${ai.customInstructions.length}/4000", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End) },
             modifier = Modifier.fillMaxWidth()
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Mantener contexto en la conversación")
-            Switch(
-                checked = ai.enableConversationContext,
-                onCheckedChange = { flag -> vm.updateAIConfig { it.copy(enableConversationContext = flag) } }
-            )
-        }
-
-        Text("Conexión con API", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AIProviderPreset.entries.forEach { preset ->
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AIProviderPreset.entries.forEach { p ->
                 FilterChip(
-                    selected = ai.provider == preset,
-                    onClick = {
-                        vm.updateAIConfig {
-                            it.copy(provider = preset, baseUrl = preset.defaultBaseUrl, model = preset.defaultModel)
-                        }
-                    },
-                    label = { Text(preset.displayName) }
+                    selected = ai.provider == p,
+                    onClick = { vm.updateAIConfig { it.copy(provider = p, baseUrl = p.defaultBaseUrl, model = p.defaultModel) } },
+                    label = { Text(p.displayName) }
                 )
             }
         }
-
-        OutlinedTextField(
-            value = ai.baseUrl,
-            onValueChange = { value -> vm.updateAIConfig { it.copy(baseUrl = value) } },
-            label = { Text("Base URL") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = ai.model,
-            onValueChange = { value -> vm.updateAIConfig { it.copy(model = value) } },
-            label = { Text("Modelo") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+        OutlinedTextField(value = ai.model, onValueChange = { v -> vm.updateAIConfig { it.copy(model = v) } }, label = { Text("Modelo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = ai.baseUrl, onValueChange = { v -> vm.updateAIConfig { it.copy(baseUrl = v) } }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             value = ai.apiKey,
-            onValueChange = { value -> vm.updateAIConfig { it.copy(apiKey = value) } },
+            onValueChange = { v -> vm.updateAIConfig { it.copy(apiKey = v) } },
             label = { Text("API Key (cifrada)") },
             singleLine = true,
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                TextButton(onClick = { showKey = !showKey }) {
-                    Text(if (showKey) "Ocultar" else "Ver")
-                }
-            },
+            trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Ocultar" else "Ver") } },
             modifier = Modifier.fillMaxWidth()
         )
         Text("Temperatura: ${"%.1f".format(ai.temperature)}")
-        Slider(
-            value = ai.temperature.toFloat(),
-            onValueChange = { value -> vm.updateAIConfig { it.copy(temperature = value.toDouble()) } },
-            valueRange = 0f..1.5f
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = ai.maxTokens.toString(),
-                onValueChange = { raw ->
-                    vm.updateAIConfig { it.copy(maxTokens = raw.filter(Char::isDigit).toIntOrNull() ?: 180) }
-                },
-                label = { Text("Max tokens") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = ai.historySize.toString(),
-                onValueChange = { raw ->
-                    val n = raw.filter(Char::isDigit).toIntOrNull() ?: 4
-                    vm.updateAIConfig { it.copy(historySize = n.coerceIn(0, 20)) }
-                },
-                label = { Text("Historial") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f)
-            )
-        }
-        OutlinedTextField(
-            value = ai.fallbackReply,
-            onValueChange = { value -> vm.updateAIConfig { it.copy(fallbackReply = value) } },
-            label = { Text("Mensaje de respaldo si falla la IA") },
-            minLines = 2,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { vm.testAIConnection() },
-            enabled = !isTesting,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isTesting) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp).padding(end = 8.dp), strokeWidth = 2.dp)
-            }
+        Slider(value = ai.temperature.toFloat(), onValueChange = { v -> vm.updateAIConfig { it.copy(temperature = v.toDouble()) } }, valueRange = 0f..1.5f)
+        Button(onClick = { vm.testAIConnection() }, enabled = !isTesting, modifier = Modifier.fillMaxWidth()) {
+            if (isTesting) CircularProgressIndicator(modifier = Modifier.size(18.dp).padding(end = 8.dp), strokeWidth = 2.dp)
             Text("Probar conexión con IA")
         }
         if (!testStatus.isNullOrBlank()) {
@@ -1299,26 +1175,16 @@ private fun AISettingsScreen(
 
 @Composable
 private fun LogsScreen(logs: List<LogEntry>, vm: MainViewModel) {
-    val formatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Actividad reciente", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    val formatter = remember { SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault()) }
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Historial SQLite (${logs.size})", fontWeight = FontWeight.Bold)
             TextButton(onClick = { vm.clearLogs() }) { Text("Limpiar") }
         }
         if (logs.isEmpty()) {
             Text("Aún no hay eventos registrados.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(logs, key = { it.id }) { entry ->
                     val badgeColor = when (entry.level) {
                         LogLevel.SENT -> DiscordColors.OnlineGreen
@@ -1326,28 +1192,187 @@ private fun LogsScreen(logs: List<LogEntry>, vm: MainViewModel) {
                         LogLevel.ERROR -> DiscordColors.DangerRed
                         LogLevel.INFO -> MaterialTheme.colorScheme.primary
                     }
-                    val prefix = when (entry.level) {
-                        LogLevel.SENT -> "Enviado"
-                        LogLevel.SKIPPED -> "Omitido"
-                        LogLevel.ERROR -> "Error"
-                        LogLevel.INFO -> "Info"
-                    }
                     DiscordCard {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(badgeColor))
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "${formatter.format(Date(entry.timestampMillis))} • $prefix • ${entry.sender}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("${formatter.format(Date(entry.timestampMillis))} • ${entry.sender}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
                             Text(entry.summary, style = MaterialTheme.typography.bodySmall)
                             Text(entry.channel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(settings: AppSettings, vm: MainViewModel) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var showImport by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Apariencia", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = { vm.updateSettings { it.copy(themeMode = mode) } },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                Text("Color de acento e ícono", style = MaterialTheme.typography.labelMedium)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentTheme.entries.forEach { theme ->
+                        FilterChip(
+                            selected = settings.accentTheme == theme,
+                            onClick = { vm.updateSettings { it.copy(accentTheme = theme) } },
+                            leadingIcon = { Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color(theme.hex))) },
+                            label = { Text(theme.label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Cooldown global", fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = settings.cooldownSeconds.toString(),
+                    onValueChange = { raw -> vm.updateSettings { it.copy(cooldownSeconds = raw.filter(Char::isDigit).toIntOrNull() ?: 0) } },
+                    label = { Text("Segundos entre respuestas") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                CooldownMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { vm.updateSettings { it.copy(cooldownMode = mode) } },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = settings.cooldownMode == mode, onClick = { vm.updateSettings { it.copy(cooldownMode = mode) } })
+                        Text(mode.label)
+                    }
+                }
+            }
+        }
+
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sistema y permisos", fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                ) { Text("Acceso a notificaciones") }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+                ) {
+                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                    Text("Optimización de batería")
+                }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.updateSettings { it.copy(hasSeenWelcome = false) } }
+                ) { Text("Ver animación de bienvenida") }
+            }
+        }
+
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Copia de seguridad (JSON)", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(vm.exportConfigJson(includeApiKey = false)))
+                            Toast.makeText(context, "JSON copiado", Toast.LENGTH_SHORT).show()
+                        }
+                    ) { Text("Exportar") }
+                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { showImport = true }) { Text("Importar") }
+                }
+            }
+        }
+    }
+
+    if (showImport) {
+        var jsonInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            title = { Text("Importar JSON") },
+            text = { OutlinedTextField(value = jsonInput, onValueChange = { jsonInput = it }, minLines = 5, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {
+                Button(onClick = {
+                    val ok = vm.importConfigJson(jsonInput)
+                    Toast.makeText(context, if (ok) "Importado" else "JSON inválido", Toast.LENGTH_SHORT).show()
+                    if (ok) showImport = false
+                }) { Text("Importar") }
+            },
+            dismissButton = { TextButton(onClick = { showImport = false }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun HelpScreen() {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("1. Primeros pasos", fontWeight = FontWeight.Bold)
+                Text("Activa el acceso a notificaciones en #inicio y desactiva la optimización de batería para que Android no detenga el servicio.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("2. Cómo usar la IA gratis", fontWeight = FontWeight.Bold)
+                Text("En #ia elige Google Gemini, deja el modelo gemini-3.5-flash-lite, pega tu API Key de Google AI Studio y pulsa Probar conexión.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("3. Cooldown y contactos", fontWeight = FontWeight.Bold)
+                Text("En #chats puedes buscar contactos, usar Selec. Todo y tocar el reloj de cada contacto para asignarle un cooldown individual.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("4. Simulador sin segundo teléfono", fontWeight = FontWeight.Bold)
+                Text("Usa #simulador para enviar mensajes ficticios y verificar exactamente qué regla o respuesta de IA se dispararía.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutScreen(settings: AppSettings) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Spacer(Modifier.height(16.dp))
+        AnimatedNexoBotLogo(
+            lineColor = MaterialTheme.colorScheme.onBackground,
+            fillColor = Color(settings.accentTheme.hex),
+            modifier = Modifier.size(160.dp)
+        )
+        Text("NexoBot", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+        Text("Versión 5.0.0 (Debug / Pruebas)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DiscordCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Arquitectura Hexagonal", fontWeight = FontWeight.Bold)
+                Text(
+                    "Núcleo puro desacoplado de Android, persistencia SQLite de registros, soporte multi-proveedor de IA (Gemini, OpenAI, Anthropic, Groq/Ollama) y claves cifradas localmente.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }
@@ -1367,4 +1392,9 @@ private fun hasPostNotificationsPermission(context: Context): Boolean {
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
     } else true
+}
+
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
 }

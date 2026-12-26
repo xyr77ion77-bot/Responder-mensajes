@@ -8,6 +8,7 @@ import com.universal.autoreply.core.model.AIConfig
 import com.universal.autoreply.core.model.AIProviderPreset
 import com.universal.autoreply.core.model.AIResponseStyle
 import com.universal.autoreply.core.model.AccentTheme
+import com.universal.autoreply.core.model.ThemeMode
 import com.universal.autoreply.core.model.AppSettings
 import com.universal.autoreply.core.model.AudienceMode
 import com.universal.autoreply.core.model.ChatScope
@@ -74,6 +75,7 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
         val root = JSONObject().apply {
             put("masterEnabled", settings.masterEnabled)
             put("hasSeenWelcome", settings.hasSeenWelcome)
+            put("themeMode", settings.themeMode.name)
             put("accentTheme", settings.accentTheme.name)
             put("enabledChannels", JSONArray(settings.enabledChannels.toList()))
             put("ignoreGroups", settings.ignoreGroups)
@@ -230,6 +232,9 @@ class AndroidStorageAdapter(context: Context) : StorageAdapter {
         return AppSettings(
             masterEnabled = root.optBoolean("masterEnabled", false),
             hasSeenWelcome = root.optBoolean("hasSeenWelcome", false),
+            themeMode = runCatching {
+                ThemeMode.valueOf(root.optString("themeMode", ThemeMode.DARK.name))
+            }.getOrDefault(ThemeMode.DARK),
             accentTheme = runCatching {
                 AccentTheme.valueOf(root.optString("accentTheme", AccentTheme.CYAN.name))
             }.getOrDefault(AccentTheme.CYAN),

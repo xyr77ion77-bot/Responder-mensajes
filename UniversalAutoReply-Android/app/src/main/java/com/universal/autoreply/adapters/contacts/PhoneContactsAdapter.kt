@@ -10,15 +10,25 @@ import com.universal.autoreply.core.ports.ContactsPort
 
 class PhoneContactsAdapter(private val context: Context) : ContactsPort {
 
+    @Volatile private var cachedContacts: List<ContactInfo> = emptyList()
+    @Volatile private var cachedNormalizedNames: Set<String> = emptySet()
+    @Volatile private var cachedPhoneTails: Set<String> = emptySet()
+
     override fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
 
+    private fun normalizeName(raw: String): String =
+        raw.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
     override fun getAllContacts(): List<ContactInfo> {
         if (!hasPermission()) return emptyList()
         val result = linkedMapOf<String, ContactInfo>()
+        val normNames = mutableSetOf<String>()
+        val tails = mutableSetOf<String>()
+
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -39,55 +49,33 @@ class PhoneContactsAdapter(private val context: Context) : ContactsPort {
                     val id = cursor.getString(idIdx).orEmpty()
                     val name = cursor.getString(nameIdx)?.trim().orEmpty()
                     val phone = cursor.getString(phoneIdx)?.trim().orEmpty()
-                    val key = name.lowercase()
-                    if (name.isNotBlank() && !result.containsKey(key)) {
-                        result[key] = ContactInfo(id = id, displayName = name, phoneNumber = phone)
+                    val norm = normalizeName(name)
+                    val digits = phone.filter(Char::isDigit)
+                    if (digits.length >= 7) tails.add(digits.takeLast(8))
+                    if (name.isNotBlank() && !result.containsKey(norm)) {
+                        result[norm] = ContactInfo(id = id, displayName = name, phoneNumber = phone)
+                        if (norm.isNotBlank()) normNames.add(norm)
                     }
                 }
             }
         }
-        return result.values.toList()
+        val list = result.values.toList()
+        cachedContacts = list
+        cachedNormalizedNames = normNames
+        cachedPhoneTails = tails
+        return list
     }
 
     override fun isSavedContact(senderName: String): Boolean {
         if (!hasPermission()) return false
-        val target = senderName.trim()
-        if (target.isBlank()) return false
-        val digitsOnly = target.filter(Char::isDigit)
+        if (cachedContacts.isEmpty()) getAllContacts()
 
-        return runCatching {
-            val foundByName = context.contentResolver.query(
-                ContactsContract.Contacts.CONTENT_URI,
-                arrayOf(ContactsContract.Contacts.DISPLAY_NAME),
-                "${ContactsContract.Contacts.DISPLAY_NAME} = ?",
-                arrayOf(target),
-                null
-            )?.use { it.moveToFirst() } ?: false
+        val norm = normalizeName(senderName)
+        if (norm.isNotBlank() && norm in cachedNormalizedNames) return true
 
-            if (foundByName) return@runCatching true
+        val digits = senderName.filter(Char::isDigit)
+        if (digits.length >= 7 && digits.takeLast(8) in cachedPhoneTails) return true
 
-            if (digitsOnly.length >= 7) {
-                val tail = digitsOnly.takeLast(8)
-                return@runCatching context.contentResolver.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-                    null,
-                    null,
-                    null
-                )?.use { cursor ->
-                    val idx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                    var match = false
-                    while (cursor.moveToNext()) {
-                        val numberDigits = cursor.getString(idx).orEmpty().filter(Char::isDigit)
-                        if (numberDigits.endsWith(tail)) {
-                            match = true
-                            break
-                        }
-                    }
-                    match
-                } ?: false
-            }
-            false
-        }.getOrDefault(false)
+        return false
     }
 }

@@ -20,9 +20,17 @@ import com.universal.autoreply.core.ports.StorageAdapter
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
+data class SimulationResult(
+    val decision: String,
+    val replyText: String?,
+    val usedAI: Boolean,
+    val matchedRuleName: String?
+)
 
 class AutoReplyEngine(
     private val storage: StorageAdapter,
@@ -34,15 +42,32 @@ class AutoReplyEngine(
     private val lastSentTexts = ConcurrentHashMap<String, String>()
     private val conversationHistory = ConcurrentHashMap<String, ArrayDeque<ChatTurn>>()
 
+    // Deduplicación LRU para evitar respuestas duplicadas cuando WhatsApp actualiza notificaciones
+    private val processedFingerprints: MutableSet<String> = Collections.synchronizedSet(
+        Collections.newSetFromMap(
+            object : LinkedHashMap<String, Boolean>(150, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean {
+                    return size > 200
+                }
+            }
+        )
+    )
+
     suspend fun processIncoming(
         message: IncomingMessage,
-        channelAdapter: MessageChannelAdapter
+        channelAdapter: MessageChannelAdapter,
+        ignoreMasterSwitch: Boolean = false
     ): OutgoingReply? {
         val settings = storage.loadSettings()
 
-        if (!settings.masterEnabled || message.text.isBlank()) return null
+        if ((!ignoreMasterSwitch && !settings.masterEnabled) || message.text.isBlank()) return null
 
-        if (settings.enabledChannels.isNotEmpty() && message.channelId !in settings.enabledChannels) {
+        val fingerprint = "${message.channelId}|${message.conversationId}|${message.senderName}|${message.text.trim()}|${message.timestampMillis / 3000L}"
+        if (!ignoreMasterSwitch && !processedFingerprints.add(fingerprint)) {
+            return null
+        }
+
+        if (!ignoreMasterSwitch && settings.enabledChannels.isNotEmpty() && message.channelId !in settings.enabledChannels) {
             return null
         }
 
@@ -62,7 +87,7 @@ class AutoReplyEngine(
             return null
         }
 
-        if (!isWithinSchedule(settings.schedule, message.timestampMillis)) {
+        if (!ignoreMasterSwitch && !isWithinSchedule(settings.schedule, message.timestampMillis)) {
             logger.log(LogLevel.SKIPPED, message.channelId, message.senderName, "Fuera de horario activo")
             return null
         }
@@ -76,35 +101,39 @@ class AutoReplyEngine(
 
         val matchedRule = findMatchingRule(message, settings.rules) ?: return null
 
-        val cooldownSec = resolveCooldownSeconds(
-            senderName = message.senderName,
-            isSavedContact = isSavedContact,
-            settings = settings,
-            matchedRule = matchedRule
-        )
-        val cooldownMillis = cooldownSec * 1000L
-        val lastReplyAt = lastReplyTimestamps[conversationKey] ?: 0L
-        if (cooldownMillis > 0 && (message.timestampMillis - lastReplyAt) < cooldownMillis) {
-            logger.log(
-                LogLevel.SKIPPED,
-                message.channelId,
-                message.senderName,
-                "En cooldown (${cooldownSec}s)"
+        if (!ignoreMasterSwitch) {
+            val cooldownSec = resolveCooldownSeconds(
+                senderName = message.senderName,
+                isSavedContact = isSavedContact,
+                settings = settings,
+                matchedRule = matchedRule
             )
-            return null
+            val cooldownMillis = cooldownSec * 1000L
+            val lastReplyAt = lastReplyTimestamps[conversationKey] ?: 0L
+            if (cooldownMillis > 0 && (message.timestampMillis - lastReplyAt) < cooldownMillis) {
+                logger.log(
+                    LogLevel.SKIPPED,
+                    message.channelId,
+                    message.senderName,
+                    "En cooldown (${cooldownSec}s)"
+                )
+                return null
+            }
         }
 
         val replyContent = resolveReplyText(matchedRule, settings, conversationKey, message)
             ?: return null
 
-        if (matchedRule.delaySeconds > 0) {
+        if (!ignoreMasterSwitch && matchedRule.delaySeconds > 0) {
             delay(matchedRule.delaySeconds.coerceIn(1, 30) * 1000L)
         }
 
         val sent = channelAdapter.sendReply(message, replyContent.first)
         if (sent) {
-            lastReplyTimestamps[conversationKey] = System.currentTimeMillis()
-            lastSentTexts[conversationKey] = replyContent.first.trim()
+            if (!ignoreMasterSwitch) {
+                lastReplyTimestamps[conversationKey] = System.currentTimeMillis()
+                lastSentTexts[conversationKey] = replyContent.first.trim()
+            }
             if (settings.aiConfig.enableConversationContext) {
                 appendHistory(
                     key = conversationKey,
@@ -137,6 +166,37 @@ class AutoReplyEngine(
         }
     }
 
+    suspend fun simulate(senderName: String, text: String, isGroup: Boolean, channelId: String): SimulationResult {
+        val settings = storage.loadSettings()
+        if (text.isBlank()) {
+            return SimulationResult("Mensaje vacío", null, false, null)
+        }
+        val incoming = IncomingMessage(
+            channelId = channelId,
+            conversationId = "sim::$senderName",
+            senderName = senderName.ifBlank { "Prueba" },
+            text = text,
+            isGroup = isGroup
+        )
+        if (settings.ignoreGroups && isGroup) {
+            return SimulationResult("Omitido: Ignorar grupos está activo", null, false, null)
+        }
+        val isSaved = contactsPort.isSavedContact(incoming.senderName)
+        if (!passesAudience(incoming.senderName, isSaved, settings.audienceMode, settings.excludedContacts)) {
+            return SimulationResult("Omitido por audiencia (${settings.audienceMode.label})", null, false, null)
+        }
+        val rule = findMatchingRule(incoming, settings.rules)
+            ?: return SimulationResult("Sin regla coincidente", null, false, null)
+        val reply = resolveReplyText(rule, settings, "sim::${incoming.senderName}", incoming)
+            ?: return SimulationResult("Regla '${rule.name}' coincidió pero sin texto de respuesta", null, false, rule.name)
+        return SimulationResult(
+            decision = "Respondería (${if (reply.second) "IA" else "Texto fijo"})",
+            replyText = reply.first,
+            usedAI = reply.second,
+            matchedRuleName = rule.name
+        )
+    }
+
     internal fun passesAudience(
         senderName: String,
         isSavedContact: Boolean,
@@ -160,12 +220,10 @@ class AutoReplyEngine(
         matchedRule: ReplyRule
     ): Int {
         matchedRule.overrideCooldownSeconds?.let { return it.coerceAtLeast(0) }
-
         val norm = senderName.trim().lowercase()
         settings.perContactCooldownSeconds.entries
             .firstOrNull { it.key.trim().lowercase() == norm }
             ?.let { return it.value.coerceAtLeast(0) }
-
         val inList = settings.cooldownContacts.any { it.trim().lowercase() == norm }
         val applies = when (settings.cooldownMode) {
             CooldownMode.EVERYONE -> true
@@ -187,20 +245,26 @@ class AutoReplyEngine(
         if (rule.useAI && aiConfig.enabled && aiConfig.apiKey.isNotBlank()) {
             val adapter = aiProviderResolver(settings)
             val history = if (aiConfig.enableConversationContext) getHistory(conversationKey) else emptyList()
-            return when (val result = adapter.generateReply(aiConfig, history, message)) {
+
+            // Reintento corto con backoff ante límite HTTP 429 o fallo transitorio
+            var result = adapter.generateReply(aiConfig, history, message)
+            if (result is AIResult.Error && result.message.contains("429")) {
+                logger.log(LogLevel.INFO, message.channelId, message.senderName, "HTTP 429, reintentando en 1.5s...")
+                delay(1500L)
+                result = adapter.generateReply(aiConfig, history, message)
+            }
+
+            return when (result) {
                 is AIResult.Success -> applyTemplateVars(result.text.trim(), message) to true
                 is AIResult.Error -> {
                     logger.log(LogLevel.ERROR, message.channelId, message.senderName, "Error IA: ${result.message}")
                     if (aiConfig.replyWithFallbackOnError) {
                         val fallback = rule.replyText.ifBlank { aiConfig.fallbackReply }
                         if (fallback.isNotBlank()) applyTemplateVars(fallback, message) to false else null
-                    } else {
-                        null
-                    }
+                    } else null
                 }
             }
         }
-
         val staticText = rule.replyText.ifBlank { aiConfig.fallbackReply }
         return if (staticText.isNotBlank()) applyTemplateVars(staticText, message) to false else null
     }
@@ -266,7 +330,6 @@ class AutoReplyEngine(
         val calendar = Calendar.getInstance().apply { timeInMillis = timestampMillis }
         val day = calendar.get(Calendar.DAY_OF_WEEK)
         if (day !in schedule.activeDays) return false
-
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
         return if (schedule.startHour <= schedule.endHour) {
             hour in schedule.startHour until schedule.endHour

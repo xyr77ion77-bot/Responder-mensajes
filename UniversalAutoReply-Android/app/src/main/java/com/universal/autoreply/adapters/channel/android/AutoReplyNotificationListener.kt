@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import com.universal.autoreply.AutoReplyApplication
 import com.universal.autoreply.core.model.IncomingMessage
 import com.universal.autoreply.core.ports.MessageChannelAdapter
@@ -36,24 +37,36 @@ class AutoReplyNotificationListener : NotificationListenerService() {
         val replyAction = findReplyAction(notification) ?: return
         val extras = notification.extras ?: return
 
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        // Extraer el mensaje más reciente desde MessagingStyle cuando exista (mejor soporte para WhatsApp/Telegram)
+        val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        val lastStyleMsg = messagingStyle?.messages?.lastOrNull()
+
+        val sender = lastStyleMsg?.person?.name?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+
+        val text = lastStyleMsg?.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+
         if (sender.isBlank() || text.isBlank()) return
 
-        val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) ||
+        val isGroup = (messagingStyle?.isGroupConversation == true) ||
+            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) ||
             extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) != null
 
-        val conversationId = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val conversationId = messagingStyle?.conversationTitle?.toString()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
             ?: sender
 
+        val msgTime = lastStyleMsg?.timestamp ?: sbn.postTime
+
         val incoming = IncomingMessage(
-            id = sbn.key,
+            id = "${sbn.key}_$msgTime",
             channelId = pkg,
             conversationId = conversationId,
             senderName = sender,
             text = text,
             isGroup = isGroup,
-            timestampMillis = sbn.postTime
+            timestampMillis = msgTime
         )
 
         val channelAdapter = object : MessageChannelAdapter {
